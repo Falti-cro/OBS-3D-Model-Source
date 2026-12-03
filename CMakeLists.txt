@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
-project(obs-3d-model-source VERSION 0.1.0 LANGUAGES CXX)
+project(obs-3d-model-source LANGUAGES CXX)
+
+set(PLUGIN_BUILD_VERSION "0.1.0-dev" CACHE STRING "Unique plugin build version")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,7 +37,9 @@ target_include_directories(obs-3d-model-source PRIVATE
   "${OBS_GENERATED_INCLUDE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(obs-3d-model-source PRIVATE "${OBS_LIBOBS_LIBRARY}")
-target_compile_definitions(obs-3d-model-source PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_definitions(obs-3d-model-source PRIVATE
+  WIN32_LEAN_AND_MEAN NOMINMAX
+  PLUGIN_BUILD_VERSION="${PLUGIN_BUILD_VERSION}")
 set_target_properties(obs-3d-model-source PROPERTIES PREFIX "" OUTPUT_NAME "obs-3d-model-source" SUFFIX ".dll")
 
 install(TARGETS obs-3d-model-source
