@@ -41,7 +41,7 @@ jobs:
       - name: Configure plugin
         shell: pwsh
         run: |
-          $sdk = Join-Path $pwd "obs-sdk/build64/install"
+          $sdk = Join-Path $pwd "obs-sdk"
           cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk"
 
       - name: Build plugin
