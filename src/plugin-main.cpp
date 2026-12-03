@@ -292,9 +292,44 @@ void source_render(void *opaque, gs_effect_t *)
         return;
     }
 
-    obs_source_draw(texture, 0, 0, data->width, data->height, false);
+    // OBS_SOURCE_CUSTOM_DRAW disables OBS' automatic default-effect wrapper.
+    // Therefore obs_source_draw() is invalid here ("no active effect").
+    // Draw the render-target texture explicitly with OBS' shared default effect.
+    gs_effect_t *output_effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    if (!output_effect) {
+        if (!data->render_blocked_logged) {
+            blog(LOG_ERROR, "[3D Model Source] OUTPUT FAILED: obs_get_base_effect(OBS_EFFECT_DEFAULT) returned NULL.");
+            data->render_blocked_logged = true;
+        }
+        return;
+    }
+
+    gs_eparam_t *image_param = gs_effect_get_param_by_name(output_effect, "image");
+    if (!image_param) {
+        if (!data->render_blocked_logged) {
+            blog(LOG_ERROR, "[3D Model Source] OUTPUT FAILED: default OBS effect has no 'image' parameter.");
+            data->render_blocked_logged = true;
+        }
+        return;
+    }
+
+    gs_effect_set_texture(image_param, texture);
+    bool output_pass_executed = false;
+    while (gs_effect_loop(output_effect, "Draw")) {
+        gs_draw_sprite(texture, 0, data->width, data->height);
+        output_pass_executed = true;
+    }
+
+    if (!output_pass_executed) {
+        if (!data->render_blocked_logged) {
+            blog(LOG_ERROR, "[3D Model Source] OUTPUT FAILED: OBS default effect technique 'Draw' executed no pass.");
+            data->render_blocked_logged = true;
+        }
+        return;
+    }
+
     if (!data->render_success_logged) {
-        blog(LOG_INFO, "[3D Model Source] First frame rendered and submitted to OBS successfully (%ux%u, %u vertices).",
+        blog(LOG_INFO, "[3D Model Source] OUTPUT OK: render-target texture drawn with OBS default effect (%ux%u, %u vertices).",
              data->width, data->height, data->vertex_count);
         data->render_success_logged = true;
     }
