@@ -250,7 +250,7 @@ bool obs_module_load(void)
     static obs_source_info info = {};
     info.id = "obs_3d_model_source";
     info.type = OBS_SOURCE_TYPE_INPUT;
-    info.output_flags = OBS_SOURCE_VIDEO;
+    info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW;
     info.get_name = source_name;
     info.create = source_create;
     info.destroy = source_destroy;
