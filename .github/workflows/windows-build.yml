@@ -30,6 +30,7 @@ jobs:
       # between runs. The runner workspace path is stable on GitHub-hosted
       # Windows runners, so the restored CMake build tree remains reusable.
       - name: Restore OBS build and dependency cache
+        id: obs-cache
         uses: actions/cache@v4
         with:
           path: |
@@ -40,7 +41,11 @@ jobs:
           restore-keys: |
             obs28-windows-2022-msvc-
 
+      # The cache contains the complete build64 tree, including the installed
+      # obs.lib/obs.dll. Rebuilding the immutable OBS 28.1.2 SDK on every plugin
+      # iteration is unnecessary; build it only when no cache was restored.
       - name: Build OBS 28 SDK
+        if: steps.obs-cache.outputs.cache-hit != 'true'
         shell: pwsh
         working-directory: obs-sdk
         run: |
@@ -49,7 +54,7 @@ jobs:
           # Suppress these compatibility warnings so /WX does not break the SDK build.
           $env:CFLAGS = "/wd5286 /wd5287"
           $env:CXXFLAGS = "/wd5286 /wd5287"
-          ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release -Quiet
+          ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release
           cmake --install build64 --config Release
 
       - name: Configure plugin
