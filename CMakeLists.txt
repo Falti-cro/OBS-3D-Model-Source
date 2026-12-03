@@ -6,20 +6,34 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT DEFINED OBS_SDK_ROOT)
-  message(FATAL_ERROR "OBS_SDK_ROOT must point to the OBS 28 install directory.")
+  message(FATAL_ERROR "OBS_SDK_ROOT must point to the OBS Studio 28 source checkout.")
 endif()
 
-find_path(OBS_INCLUDE_DIR obs-module.h
-  HINTS "${OBS_SDK_ROOT}/include" "${OBS_SDK_ROOT}/include/obs"
-  PATH_SUFFIXES libobs obs)
-find_library(OBS_LIBOBS_LIBRARY NAMES libobs obs
-  HINTS "${OBS_SDK_ROOT}/lib" "${OBS_SDK_ROOT}/lib64" "${OBS_SDK_ROOT}/bin/64bit")
-if(NOT OBS_INCLUDE_DIR OR NOT OBS_LIBOBS_LIBRARY)
-  message(FATAL_ERROR "Could not locate OBS 28 headers/libobs under OBS_SDK_ROOT=${OBS_SDK_ROOT}")
+# OBS 28's Windows CI install excludes development headers from the default
+# install component. Use the checked-out OBS source headers plus generated
+# configuration headers, and link against the import library produced by OBS.
+set(OBS_SOURCE_INCLUDE_DIR "${OBS_SDK_ROOT}/libobs")
+set(OBS_GENERATED_INCLUDE_DIR "${OBS_SDK_ROOT}/build64/config")
+if(NOT EXISTS "${OBS_SOURCE_INCLUDE_DIR}/obs-module.h")
+  message(FATAL_ERROR "OBS headers not found at ${OBS_SOURCE_INCLUDE_DIR}")
+endif()
+if(NOT EXISTS "${OBS_GENERATED_INCLUDE_DIR}/obsconfig.h")
+  message(FATAL_ERROR "Generated OBS headers not found at ${OBS_GENERATED_INCLUDE_DIR}")
+endif()
+
+find_library(OBS_LIBOBS_LIBRARY NAMES obs libobs
+  HINTS
+    "${OBS_SDK_ROOT}/build64/install/bin/64bit"
+    "${OBS_SDK_ROOT}/build64/libobs/Release")
+if(NOT OBS_LIBOBS_LIBRARY)
+  message(FATAL_ERROR "Could not locate OBS 28 obs.lib under ${OBS_SDK_ROOT}/build64")
 endif()
 
 add_library(obs-3d-model-source MODULE src/plugin-main.cpp src/obj-loader.cpp)
-target_include_directories(obs-3d-model-source PRIVATE "${OBS_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(obs-3d-model-source PRIVATE
+  "${OBS_SOURCE_INCLUDE_DIR}"
+  "${OBS_GENERATED_INCLUDE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(obs-3d-model-source PRIVATE "${OBS_LIBOBS_LIBRARY}")
 target_compile_definitions(obs-3d-model-source PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 set_target_properties(obs-3d-model-source PROPERTIES PREFIX "" OUTPUT_NAME "obs-3d-model-source" SUFFIX ".dll")
