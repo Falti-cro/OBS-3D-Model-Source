@@ -1,0 +1,38 @@
+uniform float4x4 ViewProj;
+uniform float4x4 World;
+uniform float3 LightDirection;
+uniform float3 BaseColor;
+
+struct VertIn {
+    float4 pos : POSITION;
+    float3 normal : NORMAL;
+};
+
+struct VertOut {
+    float4 pos : POSITION;
+    float3 normal : NORMAL;
+};
+
+VertOut VSModel(VertIn v)
+{
+    VertOut o;
+    o.pos = mul(mul(float4(v.pos.xyz, 1.0), World), ViewProj);
+    o.normal = normalize(mul(float4(v.normal, 0.0), World).xyz);
+    return o;
+}
+
+float4 PSModel(VertOut v) : TARGET
+{
+    float diffuse = saturate(dot(normalize(v.normal), normalize(-LightDirection)));
+    float light = 0.22 + 0.78 * diffuse;
+    return float4(BaseColor * light, 1.0);
+}
+
+technique Draw
+{
+    pass
+    {
+        vertex_shader = VSModel(v);
+        pixel_shader = PSModel(v);
+    }
+};
