@@ -169,7 +169,8 @@ void source_render(void *opaque, gs_effect_t *)
     if (!gs_texrender_begin(data->target, data->width, data->height))
         return;
 
-    const vec4 clear = {0.0f, 0.0f, 0.0f, 0.0f};
+    vec4 clear;
+    vec4_zero(&clear);
     gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &clear, 1.0f, 0);
     gs_enable_depth_test(true);
     gs_depth_function(GS_LESS);
