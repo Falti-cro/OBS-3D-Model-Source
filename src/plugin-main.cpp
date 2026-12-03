@@ -228,6 +228,9 @@ void source_render(void *opaque, gs_effect_t *)
         return;
     }
 
+    // OBS 28 marks a texrender as rendered in gs_texrender_end().
+    // Reset it before every frame; otherwise the next begin() returns false.
+    gs_texrender_reset(data->target);
     if (!gs_texrender_begin(data->target, data->width, data->height)) {
         if (!data->texrender_failure_logged) {
             blog(LOG_ERROR, "[3D Model Source] gs_texrender_begin FAILED for %ux%u render target.",
