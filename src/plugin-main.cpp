@@ -100,7 +100,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     }
 
     obs_enter_graphics();
-    data->target = gs_texrender_create(GS_RGBA, GS_ZS_24_S8);
+    data->target = gs_texrender_create(GS_RGBA, GS_Z24_S8);
     char *effect_path = obs_module_file("effects/model.effect");
     char *error = nullptr;
     data->effect = gs_effect_create_from_file(effect_path, &error);
