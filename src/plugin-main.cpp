@@ -174,7 +174,7 @@ void source_render(void *opaque, gs_effect_t *)
     gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &clear, 1.0f, 0);
     gs_enable_depth_test(true);
     gs_depth_function(GS_LESS);
-    gs_set_cull_mode(GS_BACK);
+    gs_set_cull_mode(GS_NEITHER);
     gs_projection_push();
     gs_set_3d_mode(45.0, 0.1, 100.0);
 
