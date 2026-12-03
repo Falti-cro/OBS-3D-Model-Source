@@ -30,6 +30,7 @@ jobs:
         shell: pwsh
         working-directory: obs-sdk
         run: |
+          $PSNativeCommandArgumentPassing = "Legacy"
           ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release -Quiet
           cmake --install build64 --config Release
 
