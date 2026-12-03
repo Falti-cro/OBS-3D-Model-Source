@@ -247,7 +247,11 @@ void source_render(void *opaque, gs_effect_t *)
     gs_depth_function(GS_LESS);
     gs_set_cull_mode(GS_NEITHER);
     gs_projection_push();
-    gs_set_3d_mode(45.0, 0.1, 100.0);
+    // OBS 28.1.2 implements gs_perspective(), but gs_set_3d_mode() is a TODO stub.
+    // Set the projection explicitly for the off-screen render target.
+    const float aspect = static_cast<float>(data->width) /
+                         static_cast<float>(data->height);
+    gs_perspective(45.0f, aspect, 0.1f, 100.0f);
 
     gs_matrix_push();
     gs_matrix_identity();
@@ -261,6 +265,12 @@ void source_render(void *opaque, gs_effect_t *)
     matrix4 world;
     gs_matrix_get(&world);
     gs_effect_set_matrix4(gs_effect_get_world_matrix(data->effect), &world);
+
+    // In OBS, ViewProj is generated from the current graphics matrix stack.
+    // Keep that stack at identity while drawing because World is supplied
+    // separately above; otherwise the model transform is applied twice.
+    gs_matrix_identity();
+
     vec3 light;
     vec3_set(&light, -0.35f, 0.65f, -1.0f);
     vec3_norm(&light, &light);
