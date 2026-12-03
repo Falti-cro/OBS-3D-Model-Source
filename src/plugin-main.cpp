@@ -1,7 +1,10 @@
 #include <obs-module.h>
 #include <obs.h>
+#include <graphics/graphics.h>
+#include <util/bmem.h>
 
-#include <memory>
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "obj-loader.hpp"
@@ -11,51 +14,127 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-3d-model-source", "en-US")
 
 namespace {
 struct ModelSource {
+    obs_source_t *source = nullptr;
     std::string path;
     obj::Mesh mesh;
     std::string error;
-    int width = 1920;
-    int height = 1080;
+    gs_effect_t *effect = nullptr;
+    gs_vertbuffer_t *vertex_buffer = nullptr;
+    gs_texrender_t *target = nullptr;
+    uint32_t width = 1280;
+    uint32_t height = 720;
+    uint32_t vertex_count = 0;
     float position[3] = {0.0f, 0.0f, 0.0f};
     float rotation[3] = {0.0f, 0.0f, 0.0f};
     float scale[3] = {1.0f, 1.0f, 1.0f};
 };
 
-const char *source_name(void *) { return "3D Model Source"; }
+const char *source_name(void *) { return "3D Model Source (OBJ)"; }
 
-void *source_create(obs_data_t *settings, obs_source_t *)
+void release_gpu(ModelSource *data)
+{
+    if (!data) return;
+    if (data->vertex_buffer) {
+        gs_vertexbuffer_destroy(data->vertex_buffer);
+        data->vertex_buffer = nullptr;
+    }
+    if (data->target) {
+        gs_texrender_destroy(data->target);
+        data->target = nullptr;
+    }
+    if (data->effect) {
+        gs_effect_destroy(data->effect);
+        data->effect = nullptr;
+    }
+    data->vertex_count = 0;
+}
+
+bool upload_mesh(ModelSource *data)
+{
+    if (!data || data->mesh.vertices.empty()) return false;
+    gs_vb_data *vb = gs_vbdata_create();
+    vb->num = data->mesh.vertices.size();
+    vb->points = static_cast<vec3 *>(bzalloc(sizeof(vec3) * vb->num));
+    vb->normals = static_cast<vec3 *>(bzalloc(sizeof(vec3) * vb->num));
+    for (size_t i = 0; i < vb->num; ++i) {
+        const auto &v = data->mesh.vertices[i];
+        vec3_set(&vb->points[i], v.position[0], v.position[1], v.position[2]);
+        vec3_set(&vb->normals[i], v.normal[0], v.normal[1], v.normal[2]);
+    }
+    data->vertex_buffer = gs_vertexbuffer_create(vb, 0);
+    gs_vbdata_destroy(vb);
+    data->vertex_count = static_cast<uint32_t>(data->mesh.vertices.size());
+    return data->vertex_buffer != nullptr;
+}
+
+void load_model(ModelSource *data)
+{
+    data->mesh = {};
+    data->error.clear();
+    if (data->path.empty()) return;
+    if (!obj::load(data->path, data->mesh, data->error)) {
+        blog(LOG_WARNING, "[3D Model Source] %s", data->error.c_str());
+        return;
+    }
+    if (!upload_mesh(data))
+        blog(LOG_ERROR, "[3D Model Source] Failed to upload OBJ mesh to GPU.");
+}
+
+void *source_create(obs_data_t *settings, obs_source_t *source)
 {
     auto *data = new ModelSource();
-    obs_data_t *s = settings;
-    const char *path = obs_data_get_string(s, "obj_path");
+    data->source = source;
+    const char *path = obs_data_get_string(settings, "obj_path");
     if (path) data->path = path;
-    data->width = static_cast<int>(obs_data_get_int(s, "width"));
-    data->height = static_cast<int>(obs_data_get_int(s, "height"));
-    if (data->width < 1) data->width = 1920;
-    if (data->height < 1) data->height = 1080;
+    data->width = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "width")));
+    data->height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
         const char *sc = i == 0 ? "scale_x" : i == 1 ? "scale_y" : "scale_z";
-        data->position[i] = static_cast<float>(obs_data_get_double(s, p));
-        data->rotation[i] = static_cast<float>(obs_data_get_double(s, r));
-        const double value = obs_data_get_double(s, sc);
+        data->position[i] = static_cast<float>(obs_data_get_double(settings, p));
+        data->rotation[i] = static_cast<float>(obs_data_get_double(settings, r));
+        const double value = obs_data_get_double(settings, sc);
         data->scale[i] = value == 0.0 ? 1.0f : static_cast<float>(value);
     }
-    if (!data->path.empty())
-        obj::load(data->path, data->mesh, data->error);
+
+    obs_enter_graphics();
+    data->target = gs_texrender_create(GS_RGBA, GS_ZS_24_S8);
+    char *effect_path = obs_module_file("effects/model.effect");
+    char *error = nullptr;
+    data->effect = gs_effect_create_from_file(effect_path, &error);
+    bfree(effect_path);
+    if (error) {
+        blog(LOG_ERROR, "[3D Model Source] Effect compile error: %s", error);
+        bfree(error);
+    }
+    if (!data->target || !data->effect)
+        blog(LOG_ERROR, "[3D Model Source] Failed to initialize GPU renderer.");
+    else
+        load_model(data);
+    obs_leave_graphics();
     return data;
 }
 
-void source_destroy(void *opaque) { delete static_cast<ModelSource *>(opaque); }
+void source_destroy(void *opaque)
+{
+    auto *data = static_cast<ModelSource *>(opaque);
+    if (!data) return;
+    obs_enter_graphics();
+    release_gpu(data);
+    obs_leave_graphics();
+    delete data;
+}
 
 void source_update(void *opaque, obs_data_t *settings)
 {
     auto *data = static_cast<ModelSource *>(opaque);
     const char *path = obs_data_get_string(settings, "obj_path");
-    data->path = path ? path : "";
-    data->width = static_cast<int>(obs_data_get_int(settings, "width"));
-    data->height = static_cast<int>(obs_data_get_int(settings, "height"));
+    const std::string new_path = path ? path : "";
+    const bool path_changed = new_path != data->path;
+    data->path = new_path;
+    data->width = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "width")));
+    data->height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -63,39 +142,101 @@ void source_update(void *opaque, obs_data_t *settings)
         data->position[i] = static_cast<float>(obs_data_get_double(settings, p));
         data->rotation[i] = static_cast<float>(obs_data_get_double(settings, r));
         data->scale[i] = static_cast<float>(obs_data_get_double(settings, sc));
-        if (data->scale[i] == 0.0f) data->scale[i] = 1.0f;
+        if (std::abs(data->scale[i]) < 0.001f) data->scale[i] = 0.001f;
     }
-    data->mesh = {};
-    data->error.clear();
-    if (!data->path.empty())
-        obj::load(data->path, data->mesh, data->error);
+    if (path_changed) {
+        obs_enter_graphics();
+        if (data->vertex_buffer) {
+            gs_vertexbuffer_destroy(data->vertex_buffer);
+            data->vertex_buffer = nullptr;
+        }
+        data->vertex_count = 0;
+        load_model(data);
+        obs_leave_graphics();
+    }
 }
 
 uint32_t source_width(void *opaque) { return static_cast<ModelSource *>(opaque)->width; }
 uint32_t source_height(void *opaque) { return static_cast<ModelSource *>(opaque)->height; }
 
+void source_render(void *opaque, gs_effect_t *)
+{
+    auto *data = static_cast<ModelSource *>(opaque);
+    if (!data || !data->target || !data->effect || !data->vertex_buffer || !data->vertex_count)
+        return;
+
+    if (!gs_texrender_begin(data->target, data->width, data->height))
+        return;
+
+    const vec4 clear = {0.0f, 0.0f, 0.0f, 0.0f};
+    gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &clear, 1.0f, 0);
+    gs_enable_depth_test(true);
+    gs_depth_function(GS_LESS);
+    gs_set_cull_mode(GS_BACK);
+    gs_projection_push();
+    gs_set_3d_mode(45.0, 0.1, 100.0);
+
+    gs_matrix_push();
+    gs_matrix_identity();
+    gs_matrix_translate3f(data->position[0], data->position[1], -4.0f + data->position[2]);
+    constexpr float deg_to_rad = 0.017453292519943295f;
+    gs_matrix_rotaa4f(1.0f, 0.0f, 0.0f, data->rotation[0] * deg_to_rad);
+    gs_matrix_rotaa4f(0.0f, 1.0f, 0.0f, data->rotation[1] * deg_to_rad);
+    gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, data->rotation[2] * deg_to_rad);
+    gs_matrix_scale3f(data->scale[0], data->scale[1], data->scale[2]);
+
+    matrix4 world;
+    gs_matrix_get(&world);
+    gs_effect_set_matrix4(gs_effect_get_world_matrix(data->effect), &world);
+    vec3 light;
+    vec3_set(&light, -0.35f, 0.65f, -1.0f);
+    vec3_norm(&light, &light);
+    gs_effect_set_vec3(gs_effect_get_param_by_name(data->effect, "LightDirection"), &light);
+    vec3 color;
+    vec3_set(&color, 0.78f, 0.84f, 0.95f);
+    gs_effect_set_vec3(gs_effect_get_param_by_name(data->effect, "BaseColor"), &color);
+
+    gs_load_vertexbuffer(data->vertex_buffer);
+    while (gs_effect_loop(data->effect, "Draw"))
+        gs_draw(GS_TRIS, 0, data->vertex_count);
+
+    gs_matrix_pop();
+    gs_projection_pop();
+    gs_enable_depth_test(false);
+    gs_set_cull_mode(GS_BACK);
+    gs_texrender_end(data->target);
+
+    gs_texture_t *texture = gs_texrender_get_texture(data->target);
+    if (texture)
+        obs_source_draw(texture, 0, 0, data->width, data->height, false);
+}
+
 obs_properties_t *source_properties(void *)
 {
     obs_properties_t *props = obs_properties_create();
-    obs_properties_add_path(props, "obj_path", "OBJ file", OBS_PATH_FILE, "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
-    obs_properties_add_int(props, "width", "Canvas width", 16, 8192, 16);
-    obs_properties_add_int(props, "height", "Canvas height", 16, 8192, 16);
+    obs_properties_add_path(props, "obj_path", "OBJ file", OBS_PATH_FILE,
+                            "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
+    obs_properties_add_int(props, "width", "Output width", 16, 8192, 16);
+    obs_properties_add_int(props, "height", "Output height", 16, 8192, 16);
     const char *axes[] = {"X", "Y", "Z"};
     const char *pos[] = {"position_x", "position_y", "position_z"};
     const char *rot[] = {"rotation_x", "rotation_y", "rotation_z"};
     const char *scale[] = {"scale_x", "scale_y", "scale_z"};
     for (int i = 0; i < 3; ++i) {
-        obs_properties_add_float(props, pos[i], (std::string("Position ") + axes[i]).c_str(), -10000.0, 10000.0, 0.1);
-        obs_properties_add_float(props, rot[i], (std::string("Rotation ") + axes[i]).c_str(), -36000.0, 36000.0, 1.0);
-        obs_properties_add_float(props, scale[i], (std::string("Scale ") + axes[i]).c_str(), 0.001, 10000.0, 0.01);
+        const std::string p = std::string("Position ") + axes[i];
+        const std::string r = std::string("Rotation ") + axes[i] + " (degrees)";
+        const std::string s = std::string("Scale ") + axes[i];
+        obs_properties_add_float(props, pos[i], p.c_str(), -100.0, 100.0, 0.01);
+        obs_properties_add_float(props, rot[i], r.c_str(), -36000.0, 36000.0, 1.0);
+        obs_properties_add_float(props, scale[i], s.c_str(), 0.001, 1000.0, 0.01);
     }
     return props;
 }
 
 void source_defaults(obs_data_t *settings)
 {
-    obs_data_set_default_int(settings, "width", 1920);
-    obs_data_set_default_int(settings, "height", 1080);
+    obs_data_set_default_int(settings, "width", 1280);
+    obs_data_set_default_int(settings, "height", 720);
     obs_data_set_default_double(settings, "scale_x", 1.0);
     obs_data_set_default_double(settings, "scale_y", 1.0);
     obs_data_set_default_double(settings, "scale_z", 1.0);
@@ -116,10 +257,8 @@ bool obs_module_load(void)
     info.get_height = source_height;
     info.get_defaults = source_defaults;
     info.get_properties = source_properties;
-    // The renderer is intentionally not registered until the GPU mesh/effect
-    // implementation is complete. This first milestone validates source UI and OBJ parsing.
-    info.video_render = nullptr;
+    info.video_render = source_render;
     obs_register_source(&info);
-    blog(LOG_INFO, "[obs-3d-model-source] registered development source (OBJ parser milestone)");
+    blog(LOG_INFO, "[obs-3d-model-source] registered real-time OBJ 3D source");
     return true;
 }
