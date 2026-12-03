@@ -1,0 +1,31 @@
+name: Windows x64 build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        shell: pwsh
+        run: |
+          if (-not $env:OBS_SDK_ROOT) {
+            throw "OBS_SDK_ROOT is not configured. Add the OBS 28 x64 development SDK as a repository variable or adapt the workflow to its installed path."
+          }
+          cmake -S . -B build -A x64 -DOBS_SDK_ROOT="$env:OBS_SDK_ROOT"
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Stage
+        shell: pwsh
+        run: |
+          cmake --install build --config Release --prefix "$pwd/stage"
+          Compress-Archive -Path "stage/*" -DestinationPath "OBS-3D-Model-Source-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OBS-3D-Model-Source-windows-x64
+          path: OBS-3D-Model-Source-windows-x64.zip
