@@ -62,7 +62,7 @@ bool upload_mesh(ModelSource *data)
         vec3_set(&vb->points[i], v.position[0], v.position[1], v.position[2]);
         vec3_set(&vb->normals[i], v.normal[0], v.normal[1], v.normal[2]);
     }
-    data->vertex_buffer = gs_vertexbuffer_create(vb, 0);
+    data->vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
     gs_vbdata_destroy(vb);
     data->vertex_count = static_cast<uint32_t>(data->mesh.vertices.size());
     return data->vertex_buffer != nullptr;
