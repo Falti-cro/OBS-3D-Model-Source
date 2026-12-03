@@ -1,4 +1,4 @@
-name: Windows x64 build
+name: Windows x64 build (OBS 28)
 
 on:
   push:
@@ -10,22 +10,42 @@ jobs:
   build:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure
-        shell: pwsh
-        run: |
-          if (-not $env:OBS_SDK_ROOT) {
-            throw "OBS_SDK_ROOT is not configured. Add the OBS 28 x64 development SDK as a repository variable or adapt the workflow to its installed path."
-          }
-          cmake -S . -B build -A x64 -DOBS_SDK_ROOT="$env:OBS_SDK_ROOT"
-      - name: Build
-        run: cmake --build build --config Release
-      - name: Stage
-        shell: pwsh
-        run: |
-          cmake --install build --config Release --prefix "$pwd/stage"
-          Compress-Archive -Path "stage/*" -DestinationPath "OBS-3D-Model-Source-windows-x64.zip"
-      - uses: actions/upload-artifact@v4
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+
+      - name: Checkout OBS Studio 28.1.2
+        uses: actions/checkout@v4
         with:
-          name: OBS-3D-Model-Source-windows-x64
-          path: OBS-3D-Model-Source-windows-x64.zip
+          repository: obsproject/obs-studio
+          ref: 28.1.2
+          path: obs-sdk
+          submodules: recursive
+
+      - name: Build OBS 28 SDK
+        shell: pwsh
+        working-directory: obs-sdk
+        run: |
+          ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release -Quiet
+          cmake --install build64 --config Release
+
+      - name: Configure plugin
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $pwd "obs-sdk/build64/install"
+          cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk"
+
+      - name: Build plugin
+        run: cmake --build build-plugin --config Release
+
+      - name: Stage plugin package
+        shell: pwsh
+        run: |
+          $stage = Join-Path $pwd "stage"
+          cmake --install build-plugin --config Release --prefix $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "OBS-3D-Model-Source-OBS28-windows-x64.zip"
+
+      - name: Upload plugin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OBS-3D-Model-Source-OBS28-windows-x64
+          path: OBS-3D-Model-Source-OBS28-windows-x64.zip
