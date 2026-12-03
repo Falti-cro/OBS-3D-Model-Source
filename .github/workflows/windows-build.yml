@@ -26,6 +26,20 @@ jobs:
           path: obs-sdk
           submodules: recursive
 
+      # Keep the expensive OBS build tree and downloaded/prepared dependencies
+      # between runs. The runner workspace path is stable on GitHub-hosted
+      # Windows runners, so the restored CMake build tree remains reusable.
+      - name: Restore OBS build and dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            obs-sdk/build64
+            obs-build-dependencies
+            build-plugin
+          key: obs28-windows-2022-msvc-v1
+          restore-keys: |
+            obs28-windows-2022-msvc-
+
       - name: Build OBS 28 SDK
         shell: pwsh
         working-directory: obs-sdk
