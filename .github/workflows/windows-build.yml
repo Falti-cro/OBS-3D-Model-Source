@@ -13,6 +13,8 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2022
+    env:
+      PLUGIN_BUILD_VERSION: 0.1.${{ github.run_number }}.${{ github.run_attempt }}
     timeout-minutes: 120
     steps:
       - name: Checkout plugin
@@ -61,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           $sdk = Join-Path $pwd "obs-sdk"
-          cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk"
+          cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk" -DPLUGIN_BUILD_VERSION="${{ env.PLUGIN_BUILD_VERSION }}"
 
       - name: Build plugin
         run: cmake --build build-plugin --config Release
@@ -71,10 +73,10 @@ jobs:
         run: |
           $stage = Join-Path $pwd "stage"
           cmake --install build-plugin --config Release --prefix $stage
-          Compress-Archive -Path "$stage/*" -DestinationPath "OBS-3D-Model-Source-OBS28-windows-x64.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath "OBS-3D-Model-Source-OBS28-windows-x64-${env:PLUGIN_BUILD_VERSION}.zip"
 
       - name: Upload plugin artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OBS-3D-Model-Source-OBS28-windows-x64
-          path: OBS-3D-Model-Source-OBS28-windows-x64.zip
+          name: OBS-3D-Model-Source-OBS28-windows-x64-${{ env.PLUGIN_BUILD_VERSION }}
+          path: OBS-3D-Model-Source-OBS28-windows-x64-${{ env.PLUGIN_BUILD_VERSION }}.zip
