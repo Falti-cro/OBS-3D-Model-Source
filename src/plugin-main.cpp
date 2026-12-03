@@ -369,6 +369,7 @@ void source_defaults(obs_data_t *settings)
 
 bool obs_module_load(void)
 {
+    blog(LOG_INFO, "[3D Model Source] Plugin build version: %s", PLUGIN_BUILD_VERSION);
     static obs_source_info info = {};
     info.id = "obs_3d_model_source";
     info.type = OBS_SOURCE_TYPE_INPUT;
