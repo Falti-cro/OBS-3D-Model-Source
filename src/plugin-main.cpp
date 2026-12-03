@@ -28,6 +28,11 @@ struct ModelSource {
     float position[3] = {0.0f, 0.0f, 0.0f};
     float rotation[3] = {0.0f, 0.0f, 0.0f};
     float scale[3] = {1.0f, 1.0f, 1.0f};
+    bool render_attempt_logged = false;
+    bool render_success_logged = false;
+    bool render_blocked_logged = false;
+    bool texrender_failure_logged = false;
+    bool effect_no_pass_logged = false;
 };
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
@@ -52,7 +57,13 @@ void release_gpu(ModelSource *data)
 
 bool upload_mesh(ModelSource *data)
 {
-    if (!data || data->mesh.vertices.empty()) return false;
+    if (!data || data->mesh.vertices.empty()) {
+        blog(LOG_WARNING, "[3D Model Source] GPU upload skipped: mesh is empty.");
+        return false;
+    }
+
+    blog(LOG_INFO, "[3D Model Source] Uploading %zu triangle vertices to GPU.",
+         data->mesh.vertices.size());
     gs_vb_data *vb = gs_vbdata_create();
     vb->num = data->mesh.vertices.size();
     vb->points = static_cast<vec3 *>(bzalloc(sizeof(vec3) * vb->num));
@@ -65,20 +76,36 @@ bool upload_mesh(ModelSource *data)
     data->vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
     gs_vbdata_destroy(vb);
     data->vertex_count = static_cast<uint32_t>(data->mesh.vertices.size());
-    return data->vertex_buffer != nullptr;
+    if (!data->vertex_buffer) {
+        blog(LOG_ERROR, "[3D Model Source] GPU vertex-buffer creation FAILED (%u vertices).",
+             data->vertex_count);
+        return false;
+    }
+    blog(LOG_INFO, "[3D Model Source] GPU vertex buffer created successfully (%u vertices).",
+         data->vertex_count);
+    return true;
 }
 
 void load_model(ModelSource *data)
 {
     data->mesh = {};
     data->error.clear();
-    if (data->path.empty()) return;
-    if (!obj::load(data->path, data->mesh, data->error)) {
-        blog(LOG_WARNING, "[3D Model Source] %s", data->error.c_str());
+    data->vertex_count = 0;
+    if (data->path.empty()) {
+        blog(LOG_WARNING, "[3D Model Source] No OBJ path configured; nothing to load.");
         return;
     }
+
+    blog(LOG_INFO, "[3D Model Source] Loading OBJ: '%s'", data->path.c_str());
+    if (!obj::load(data->path, data->mesh, data->error)) {
+        blog(LOG_ERROR, "[3D Model Source] OBJ LOAD FAILED: %s", data->error.c_str());
+        return;
+    }
+
+    blog(LOG_INFO, "[3D Model Source] OBJ parsed successfully: %zu triangle vertices.",
+         data->mesh.vertices.size());
     if (!upload_mesh(data))
-        blog(LOG_ERROR, "[3D Model Source] Failed to upload OBJ mesh to GPU.");
+        blog(LOG_ERROR, "[3D Model Source] OBJ parsed, but GPU upload failed.");
 }
 
 void *source_create(obs_data_t *settings, obs_source_t *source)
@@ -89,6 +116,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     if (path) data->path = path;
     data->width = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "width")));
     data->height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
+    blog(LOG_INFO, "[3D Model Source] Creating source: OBJ='%s', output=%ux%u.",
+         data->path.empty() ? "(not set)" : data->path.c_str(), data->width, data->height);
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -101,18 +130,27 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
 
     obs_enter_graphics();
     data->target = gs_texrender_create(GS_RGBA, GS_Z24_S8);
+    blog(data->target ? LOG_INFO : LOG_ERROR,
+         "[3D Model Source] Render target creation: %s.",
+         data->target ? "OK" : "FAILED");
+
     char *effect_path = obs_module_file("effects/model.effect");
     char *error = nullptr;
-    data->effect = gs_effect_create_from_file(effect_path, &error);
+    blog(LOG_INFO, "[3D Model Source] Loading effect: '%s'.",
+         effect_path ? effect_path : "(path unavailable)");
+    data->effect = effect_path ? gs_effect_create_from_file(effect_path, &error) : nullptr;
     bfree(effect_path);
     if (error) {
         blog(LOG_ERROR, "[3D Model Source] Effect compile error: %s", error);
         bfree(error);
     }
-    if (!data->target || !data->effect)
-        blog(LOG_ERROR, "[3D Model Source] Failed to initialize GPU renderer.");
-    else
+    if (!data->target || !data->effect) {
+        blog(LOG_ERROR, "[3D Model Source] GPU renderer initialization FAILED (target=%s, effect=%s).",
+             data->target ? "OK" : "NULL", data->effect ? "OK" : "NULL");
+    } else {
+        blog(LOG_INFO, "[3D Model Source] GPU renderer initialized successfully.");
         load_model(data);
+    }
     obs_leave_graphics();
     return data;
 }
@@ -123,6 +161,7 @@ void source_destroy(void *opaque)
     if (!data) return;
     obs_enter_graphics();
     release_gpu(data);
+    blog(LOG_INFO, "[3D Model Source] Destroying source (OBJ='%s').", data->path.c_str());
     obs_leave_graphics();
     delete data;
 }
@@ -146,6 +185,8 @@ void source_update(void *opaque, obs_data_t *settings)
         if (std::abs(data->scale[i]) < 0.001f) data->scale[i] = 0.001f;
     }
     if (path_changed) {
+        blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
+             data->path.empty() ? "(empty)" : data->path.c_str());
         obs_enter_graphics();
         if (data->vertex_buffer) {
             gs_vertexbuffer_destroy(data->vertex_buffer);
@@ -163,11 +204,38 @@ uint32_t source_height(void *opaque) { return static_cast<ModelSource *>(opaque)
 void source_render(void *opaque, gs_effect_t *)
 {
     auto *data = static_cast<ModelSource *>(opaque);
-    if (!data || !data->target || !data->effect || !data->vertex_buffer || !data->vertex_count)
+    if (!data)
         return;
 
-    if (!gs_texrender_begin(data->target, data->width, data->height))
+    if (!data->render_attempt_logged) {
+        blog(LOG_INFO, "[3D Model Source] First render callback: target=%s, effect=%s, vertex_buffer=%s, vertices=%u.",
+             data->target ? "OK" : "NULL",
+             data->effect ? "OK" : "NULL",
+             data->vertex_buffer ? "OK" : "NULL",
+             data->vertex_count);
+        data->render_attempt_logged = true;
+    }
+
+    if (!data->target || !data->effect || !data->vertex_buffer || !data->vertex_count) {
+        if (!data->render_blocked_logged) {
+            blog(LOG_ERROR, "[3D Model Source] Rendering blocked: target=%s, effect=%s, vertex_buffer=%s, vertices=%u. Check earlier load/initialization errors.",
+                 data->target ? "OK" : "NULL",
+                 data->effect ? "OK" : "NULL",
+                 data->vertex_buffer ? "OK" : "NULL",
+                 data->vertex_count);
+            data->render_blocked_logged = true;
+        }
         return;
+    }
+
+    if (!gs_texrender_begin(data->target, data->width, data->height)) {
+        if (!data->texrender_failure_logged) {
+            blog(LOG_ERROR, "[3D Model Source] gs_texrender_begin FAILED for %ux%u render target.",
+                 data->width, data->height);
+            data->texrender_failure_logged = true;
+        }
+        return;
+    }
 
     vec4 clear;
     vec4_zero(&clear);
@@ -199,8 +267,15 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_vec3(gs_effect_get_param_by_name(data->effect, "BaseColor"), &color);
 
     gs_load_vertexbuffer(data->vertex_buffer);
-    while (gs_effect_loop(data->effect, "Draw"))
+    bool drew_geometry = false;
+    while (gs_effect_loop(data->effect, "Draw")) {
         gs_draw(GS_TRIS, 0, data->vertex_count);
+        drew_geometry = true;
+    }
+    if (!drew_geometry && !data->effect_no_pass_logged) {
+        blog(LOG_ERROR, "[3D Model Source] Effect technique 'Draw' produced no rendering pass. Check shader technique/pass and OBS graphics state.");
+        data->effect_no_pass_logged = true;
+    }
 
     gs_matrix_pop();
     gs_projection_pop();
@@ -209,8 +284,20 @@ void source_render(void *opaque, gs_effect_t *)
     gs_texrender_end(data->target);
 
     gs_texture_t *texture = gs_texrender_get_texture(data->target);
-    if (texture)
-        obs_source_draw(texture, 0, 0, data->width, data->height, false);
+    if (!texture) {
+        if (!data->render_blocked_logged) {
+            blog(LOG_ERROR, "[3D Model Source] Render finished, but gs_texrender_get_texture returned NULL.");
+            data->render_blocked_logged = true;
+        }
+        return;
+    }
+
+    obs_source_draw(texture, 0, 0, data->width, data->height, false);
+    if (!data->render_success_logged) {
+        blog(LOG_INFO, "[3D Model Source] First frame rendered and submitted to OBS successfully (%ux%u, %u vertices).",
+             data->width, data->height, data->vertex_count);
+        data->render_success_logged = true;
+    }
 }
 
 obs_properties_t *source_properties(void *)
