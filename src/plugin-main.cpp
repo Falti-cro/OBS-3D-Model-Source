@@ -37,6 +37,12 @@ struct ModelSource {
     gs_eparam_t *param_camera_zoom = nullptr;
     gs_eparam_t *param_camera_pan_x = nullptr;
     gs_eparam_t *param_camera_pan_y = nullptr;
+    gs_eparam_t *param_light_x = nullptr;
+    gs_eparam_t *param_light_y = nullptr;
+    gs_eparam_t *param_light_z = nullptr;
+    gs_eparam_t *param_light_intensity = nullptr;
+    gs_eparam_t *param_ambient_intensity = nullptr;
+    gs_eparam_t *param_specular_intensity = nullptr;
     gs_eparam_t *param_diffuse_tex = nullptr;
     gs_eparam_t *param_diffuse_color = nullptr;
     gs_eparam_t *param_opacity = nullptr;
@@ -70,6 +76,10 @@ struct ModelSource {
     float camera_zoom = 1.0f;
     float camera_pan_x = 0.0f;
     float camera_pan_y = 0.0f;
+    float light_direction[3] = {-0.4f, 0.7f, -0.6f};
+    float light_intensity = 1.0f;
+    float ambient_intensity = 0.18f;
+    float specular_intensity = 1.0f;
     bool render_attempt_logged = false;
     bool render_success_logged = false;
     bool render_blocked_logged = false;
@@ -264,6 +274,12 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
+    data->light_direction[0] = static_cast<float>(obs_data_get_double(settings, "light_x"));
+    data->light_direction[1] = static_cast<float>(obs_data_get_double(settings, "light_y"));
+    data->light_direction[2] = static_cast<float>(obs_data_get_double(settings, "light_z"));
+    data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
+    data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
+    data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -311,6 +327,12 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_camera_zoom = gs_effect_get_param_by_name(data->effect, "camera_zoom");
         data->param_camera_pan_x = gs_effect_get_param_by_name(data->effect, "camera_pan_x");
         data->param_camera_pan_y = gs_effect_get_param_by_name(data->effect, "camera_pan_y");
+        data->param_light_x = gs_effect_get_param_by_name(data->effect, "light_x");
+        data->param_light_y = gs_effect_get_param_by_name(data->effect, "light_y");
+        data->param_light_z = gs_effect_get_param_by_name(data->effect, "light_z");
+        data->param_light_intensity = gs_effect_get_param_by_name(data->effect, "light_intensity");
+        data->param_ambient_intensity = gs_effect_get_param_by_name(data->effect, "ambient_intensity");
+        data->param_specular_intensity = gs_effect_get_param_by_name(data->effect, "specular_intensity");
         data->param_diffuse_tex = gs_effect_get_param_by_name(data->effect, "diffuse_tex");
         data->param_diffuse_color = gs_effect_get_param_by_name(data->effect, "diffuse_color");
         data->param_opacity = gs_effect_get_param_by_name(data->effect, "opacity");
@@ -327,6 +349,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_rotation_x || !data->param_rotation_y || !data->param_rotation_z ||
             !data->param_camera_orbit_x || !data->param_camera_orbit_y ||
             !data->param_camera_zoom || !data->param_camera_pan_x || !data->param_camera_pan_y ||
+            !data->param_light_x || !data->param_light_y || !data->param_light_z ||
+            !data->param_light_intensity || !data->param_ambient_intensity || !data->param_specular_intensity ||
             !data->param_diffuse_tex || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture ||
             !data->param_metallic || !data->param_roughness || !data->param_metallic_tex ||
             !data->param_roughness_tex || !data->param_use_metallic_map || !data->param_use_roughness_map) {
@@ -498,6 +522,12 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_camera_zoom, data->camera_zoom);
     gs_effect_set_float(data->param_camera_pan_x, data->camera_pan_x);
     gs_effect_set_float(data->param_camera_pan_y, data->camera_pan_y);
+    gs_effect_set_float(data->param_light_x, data->light_direction[0]);
+    gs_effect_set_float(data->param_light_y, data->light_direction[1]);
+    gs_effect_set_float(data->param_light_z, data->light_direction[2]);
+    gs_effect_set_float(data->param_light_intensity, data->light_intensity);
+    gs_effect_set_float(data->param_ambient_intensity, data->ambient_intensity);
+    gs_effect_set_float(data->param_specular_intensity, data->specular_intensity);
 
     bool model_pass = false;
     for (const auto &material : data->render_materials) {
@@ -622,27 +652,47 @@ void source_render(void *opaque, gs_effect_t *)
 obs_properties_t *source_properties(void *)
 {
     obs_properties_t *props = obs_properties_create();
-    obs_properties_add_path(props, "obj_path", "OBJ file", OBS_PATH_FILE,
-                            "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
-    obs_properties_add_int(props, "width", "Output width", 16, 8192, 16);
-    obs_properties_add_int(props, "height", "Output height", 16, 8192, 16);
+
+    // Object section: transforms are deliberately presented in the requested order.
+    obs_properties_t *object = obs_properties_create();
     const char *axes[] = {"X", "Y", "Z"};
-    const char *pos[] = {"position_x", "position_y", "position_z"};
     const char *rot[] = {"rotation_x", "rotation_y", "rotation_z"};
     const char *scale[] = {"scale_x", "scale_y", "scale_z"};
-    obs_properties_add_float_slider(props, "camera_orbit_x", "Camera Orbit X", -180.0, 180.0, 1.0);
-    obs_properties_add_float_slider(props, "camera_orbit_y", "Camera Orbit Y", -180.0, 180.0, 1.0);
-    obs_properties_add_float_slider(props, "camera_zoom", "Camera Zoom", 0.10, 5.0, 0.01);
-    obs_properties_add_float_slider(props, "camera_pan_x", "Camera Pan X", -500.0, 500.0, 1.0);
-    obs_properties_add_float_slider(props, "camera_pan_y", "Camera Pan Y", -500.0, 500.0, 1.0);
+    const char *pos[] = {"position_x", "position_y", "position_z"};
     for (int i = 0; i < 3; ++i) {
-        const std::string p = std::string("Position ") + axes[i];
-        const std::string r = std::string("Rotation ") + axes[i] + " (degrees)";
-        const std::string s = std::string("Scale ") + axes[i];
-        obs_properties_add_float(props, pos[i], p.c_str(), -100.0, 100.0, 0.01);
-        obs_properties_add_float_slider(props, rot[i], r.c_str(), 0.0, 359.0, 1.0);
-        obs_properties_add_float(props, scale[i], s.c_str(), 0.001, 1000.0, 0.01);
+        const std::string label = std::string("Rotation ") + axes[i] + " (degrees)";
+        obs_properties_add_float_slider(object, rot[i], label.c_str(), 0.0, 359.0, 1.0);
     }
+    for (int i = 0; i < 3; ++i) {
+        const std::string label = std::string("Scale ") + axes[i];
+        obs_properties_add_float(object, scale[i], label.c_str(), 0.001, 1000.0, 0.01);
+    }
+    for (int i = 0; i < 3; ++i) {
+        const std::string label = std::string("Position ") + axes[i];
+        obs_properties_add_float(object, pos[i], label.c_str(), -100.0, 100.0, 0.01);
+    }
+    obs_properties_add_path(object, "obj_path", "OBJ file", OBS_PATH_FILE,
+                            "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
+    obs_properties_add_int(object, "width", "Output width", 16, 8192, 16);
+    obs_properties_add_int(object, "height", "Output height", 16, 8192, 16);
+    obs_properties_add_group(props, "object_section", "Object", OBS_GROUP_NORMAL, object);
+
+    // Lighting section: normalized direction vector and independent light levels.
+    obs_properties_t *lighting = obs_properties_create();
+    obs_properties_add_float_slider(lighting, "light_x", "Main Light Direction X", -1.0, 1.0, 0.01);
+    obs_properties_add_float_slider(lighting, "light_y", "Main Light Direction Y", -1.0, 1.0, 0.01);
+    obs_properties_add_float_slider(lighting, "light_z", "Main Light Direction Z", -1.0, 1.0, 0.01);
+    obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 3.0, 0.01);
+    obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 1.0, 0.01);
+    obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 3.0, 0.01);
+    obs_properties_add_group(props, "lighting_section", "Lighting", OBS_GROUP_NORMAL, lighting);
+
+    // Camera section: orbit controls intentionally deferred; keep only zoom and pan.
+    obs_properties_t *camera = obs_properties_create();
+    obs_properties_add_float_slider(camera, "camera_zoom", "Zoom", 0.10, 5.0, 0.01);
+    obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
+    obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
+    obs_properties_add_group(props, "camera_section", "Camera", OBS_GROUP_NORMAL, camera);
     return props;
 }
 
@@ -667,6 +717,12 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "camera_zoom", 1.0);
     obs_data_set_default_double(settings, "camera_pan_x", 0.0);
     obs_data_set_default_double(settings, "camera_pan_y", 0.0);
+    obs_data_set_default_double(settings, "light_x", -0.4);
+    obs_data_set_default_double(settings, "light_y", 0.7);
+    obs_data_set_default_double(settings, "light_z", -0.6);
+    obs_data_set_default_double(settings, "light_intensity", 1.0);
+    obs_data_set_default_double(settings, "ambient_intensity", 0.18);
+    obs_data_set_default_double(settings, "specular_intensity", 1.0);
 }
 }
 
