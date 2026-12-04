@@ -36,7 +36,20 @@ struct ModelSource {
     gs_eparam_t *param_diffuse_color = nullptr;
     gs_eparam_t *param_opacity = nullptr;
     gs_eparam_t *param_use_texture = nullptr;
-    struct RenderMaterial { obj::Material material; gs_vertbuffer_t *vertex_buffer = nullptr; gs_texture_t *texture = nullptr; uint32_t vertex_count = 0; };
+    gs_eparam_t *param_metallic = nullptr;
+    gs_eparam_t *param_roughness = nullptr;
+    gs_eparam_t *param_metallic_tex = nullptr;
+    gs_eparam_t *param_roughness_tex = nullptr;
+    gs_eparam_t *param_use_metallic_map = nullptr;
+    gs_eparam_t *param_use_roughness_map = nullptr;
+    struct RenderMaterial {
+        obj::Material material;
+        gs_vertbuffer_t *vertex_buffer = nullptr;
+        gs_texture_t *texture = nullptr;
+        gs_texture_t *metallic_texture = nullptr;
+        gs_texture_t *roughness_texture = nullptr;
+        uint32_t vertex_count = 0;
+    };
     std::vector<RenderMaterial> render_materials;
     gs_texture_t *fallback_texture = nullptr;
     gs_texrender_t *target = nullptr;
@@ -63,6 +76,8 @@ void release_gpu(ModelSource *data)
     for (auto &material : data->render_materials) {
         if (material.vertex_buffer) gs_vertexbuffer_destroy(material.vertex_buffer);
         if (material.texture) gs_texture_destroy(material.texture);
+        if (material.metallic_texture) gs_texture_destroy(material.metallic_texture);
+        if (material.roughness_texture) gs_texture_destroy(material.roughness_texture);
     }
     data->render_materials.clear();
     if (data->fallback_texture) { gs_texture_destroy(data->fallback_texture); data->fallback_texture = nullptr; }
@@ -134,6 +149,8 @@ bool upload_mesh(ModelSource *data)
             for (auto &created : data->render_materials) {
                 if (created.vertex_buffer) gs_vertexbuffer_destroy(created.vertex_buffer);
                 if (created.texture) gs_texture_destroy(created.texture);
+                if (created.metallic_texture) gs_texture_destroy(created.metallic_texture);
+                if (created.roughness_texture) gs_texture_destroy(created.roughness_texture);
             }
             data->render_materials.clear();
             gs_texture_destroy(data->fallback_texture);
@@ -152,10 +169,28 @@ bool upload_mesh(ModelSource *data)
                      gs_texture_get_width(item.texture), gs_texture_get_height(item.texture));
             }
         }
-        blog(LOG_INFO, "[3D Model Source] Material ready: name='%s', vertices=%u, Kd=(%.3f,%.3f,%.3f), opacity=%.3f, texture=%s.",
+        auto load_scalar_map = [&](const std::string &path, const char *label) -> gs_texture_t * {
+            if (path.empty()) return nullptr;
+            gs_texture_t *map = gs_texture_create_from_file(path.c_str());
+            if (map) {
+                blog(LOG_INFO, "[3D Model Source] %s map loaded: material='%s', file='%s', size=%ux%u.",
+                     label, item.material.name.c_str(), path.c_str(),
+                     gs_texture_get_width(map), gs_texture_get_height(map));
+            } else {
+                blog(LOG_WARNING, "[3D Model Source] %s map load failed: material='%s', file='%s'.",
+                     label, item.material.name.c_str(), path.c_str());
+            }
+            return map;
+        };
+        item.metallic_texture = load_scalar_map(item.material.metallic_map, "Metallic");
+        item.roughness_texture = load_scalar_map(item.material.roughness_map, "Roughness");
+        blog(LOG_INFO, "[3D Model Source] Material ready: name='%s', vertices=%u, Kd=(%.3f,%.3f,%.3f), metallic=%.3f, roughness=%.3f, opacity=%.3f, diffuse=%s, metallic_map=%s, roughness_map=%s.",
              item.material.name.c_str(), item.vertex_count,
              item.material.diffuse[0], item.material.diffuse[1], item.material.diffuse[2],
-             item.material.opacity, item.texture ? item.material.diffuse_map.c_str() : "(none/fallback)");
+             item.material.metallic, item.material.roughness, item.material.opacity,
+             item.texture ? item.material.diffuse_map.c_str() : "(none/fallback)",
+             item.metallic_texture ? item.material.metallic_map.c_str() : "(none)",
+             item.roughness_texture ? item.material.roughness_map.c_str() : "(none)");
         data->render_materials.push_back(std::move(item));
     }
     data->vertex_count = 0;
@@ -242,11 +277,19 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_diffuse_color = gs_effect_get_param_by_name(data->effect, "diffuse_color");
         data->param_opacity = gs_effect_get_param_by_name(data->effect, "opacity");
         data->param_use_texture = gs_effect_get_param_by_name(data->effect, "use_texture");
+        data->param_metallic = gs_effect_get_param_by_name(data->effect, "metallic");
+        data->param_roughness = gs_effect_get_param_by_name(data->effect, "roughness");
+        data->param_metallic_tex = gs_effect_get_param_by_name(data->effect, "metallic_tex");
+        data->param_roughness_tex = gs_effect_get_param_by_name(data->effect, "roughness_tex");
+        data->param_use_metallic_map = gs_effect_get_param_by_name(data->effect, "use_metallic_map");
+        data->param_use_roughness_map = gs_effect_get_param_by_name(data->effect, "use_roughness_map");
         if (!data->param_target_tex || !data->param_width || !data->param_height ||
             !data->param_scale_x || !data->param_scale_y || !data->param_scale_z ||
             !data->param_position_x || !data->param_position_y || !data->param_position_z ||
             !data->param_rotation_x || !data->param_rotation_y || !data->param_rotation_z ||
-            !data->param_diffuse_tex || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture) {
+            !data->param_diffuse_tex || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture ||
+            !data->param_metallic || !data->param_roughness || !data->param_metallic_tex ||
+            !data->param_roughness_tex || !data->param_use_metallic_map || !data->param_use_roughness_map) {
             blog(LOG_ERROR, "[3D Model Source] Required model.effect parameters are missing.");
         } else {
             blog(LOG_INFO, "[3D Model Source] Lua-reference renderer initialized (Custom1 + Draw techniques).");
@@ -404,6 +447,14 @@ void source_render(void *opaque, gs_effect_t *)
         gs_effect_set_float(data->param_use_texture, material.texture ? 1.0f : 0.0f);
         gs_effect_set_texture(data->param_diffuse_tex,
                               material.texture ? material.texture : data->fallback_texture);
+        gs_effect_set_float(data->param_metallic, material.material.metallic);
+        gs_effect_set_float(data->param_roughness, material.material.roughness);
+        gs_effect_set_float(data->param_use_metallic_map, material.metallic_texture ? 1.0f : 0.0f);
+        gs_effect_set_float(data->param_use_roughness_map, material.roughness_texture ? 1.0f : 0.0f);
+        gs_effect_set_texture(data->param_metallic_tex,
+                              material.metallic_texture ? material.metallic_texture : data->fallback_texture);
+        gs_effect_set_texture(data->param_roughness_tex,
+                              material.roughness_texture ? material.roughness_texture : data->fallback_texture);
         while (gs_effect_loop(data->effect, "Custom1")) {
             gs_load_vertexbuffer(material.vertex_buffer);
             gs_draw(GS_TRIS, 0, material.vertex_count);
@@ -522,7 +573,7 @@ obs_properties_t *source_properties(void *)
         const std::string r = std::string("Rotation ") + axes[i] + " (degrees)";
         const std::string s = std::string("Scale ") + axes[i];
         obs_properties_add_float(props, pos[i], p.c_str(), -100.0, 100.0, 0.01);
-        obs_properties_add_float(props, rot[i], r.c_str(), -36000.0, 36000.0, 1.0);
+        obs_properties_add_float_slider(props, rot[i], r.c_str(), 0.0, 359.0, 1.0);
         obs_properties_add_float(props, scale[i], s.c_str(), 0.001, 1000.0, 0.01);
     }
     return props;
