@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -104,6 +105,9 @@ struct ModelSource {
     bool effect_no_pass_logged = false;
     bool target_readback_logged = false;
     bool coordinate_diagnostics_logged = false;
+    bool caller_state_logged = false;
+    gs_rect last_caller_viewport{};
+    matrix4 last_caller_matrix{};
 };
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
@@ -599,8 +603,25 @@ void source_render(void *opaque, gs_effect_t *)
     data->has_last_render_time = true;
 
     gs_rect caller_viewport{};
-    if (!data->coordinate_diagnostics_logged)
-        gs_get_viewport(&caller_viewport);
+    matrix4 caller_matrix{};
+    gs_get_viewport(&caller_viewport);
+    gs_matrix_get(&caller_matrix);
+    const bool caller_state_changed = !data->caller_state_logged ||
+        std::memcmp(&caller_viewport, &data->last_caller_viewport, sizeof(gs_rect)) != 0 ||
+        std::memcmp(&caller_matrix, &data->last_caller_matrix, sizeof(matrix4)) != 0;
+    if (caller_state_changed) {
+        blog(LOG_INFO, "[3D Model Source][CROP] Caller state changed: viewport=(%d,%d %dx%d), source=%ux%u.",
+             caller_viewport.x, caller_viewport.y, caller_viewport.cx, caller_viewport.cy,
+             source_width(data), source_height(data));
+        blog(LOG_INFO, "[3D Model Source][CROP] Caller matrix rows: [%.4f %.4f %.4f %.4f] [%.4f %.4f %.4f %.4f] [%.4f %.4f %.4f %.4f] [%.4f %.4f %.4f %.4f].",
+             caller_matrix.x.x, caller_matrix.x.y, caller_matrix.x.z, caller_matrix.x.w,
+             caller_matrix.y.x, caller_matrix.y.y, caller_matrix.y.z, caller_matrix.y.w,
+             caller_matrix.z.x, caller_matrix.z.y, caller_matrix.z.z, caller_matrix.z.w,
+             caller_matrix.t.x, caller_matrix.t.y, caller_matrix.t.z, caller_matrix.t.w);
+        data->last_caller_viewport = caller_viewport;
+        data->last_caller_matrix = caller_matrix;
+        data->caller_state_logged = true;
+    }
 
     gs_texrender_reset(data->target);
     if (!gs_texrender_begin(data->target, data->width, data->height)) {
@@ -611,11 +632,12 @@ void source_render(void *opaque, gs_effect_t *)
         return;
     }
 
-    if (!data->coordinate_diagnostics_logged) {
+    if (caller_state_changed) {
         gs_rect internal_viewport{};
         gs_get_viewport(&internal_viewport);
-        blog(LOG_INFO, "[3D Model Source][COORD] Before texrender: viewport=(%d,%d %dx%d), source=%ux%u, internal_target=%ux%u.", caller_viewport.x, caller_viewport.y, caller_viewport.cx, caller_viewport.cy, source_width(data), source_height(data), data->width, data->height);
-        blog(LOG_INFO, "[3D Model Source][COORD] Inside texrender: viewport=(%d,%d %dx%d).", internal_viewport.x, internal_viewport.y, internal_viewport.cx, internal_viewport.cy);
+        blog(LOG_INFO, "[3D Model Source][CROP] Inside private texrender: viewport=(%d,%d %dx%d), target=%ux%u.",
+             internal_viewport.x, internal_viewport.y, internal_viewport.cx, internal_viewport.cy,
+             data->width, data->height);
     }
 
     // Keep the pixel-space target; VSModel now applies perspective before this orthographic canvas mapping.
@@ -685,10 +707,15 @@ void source_render(void *opaque, gs_effect_t *)
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
 
-    if (!data->coordinate_diagnostics_logged) {
+    if (caller_state_changed) {
         gs_rect restored_viewport{};
+        matrix4 restored_matrix{};
         gs_get_viewport(&restored_viewport);
-        blog(LOG_INFO, "[3D Model Source][COORD] After texrender_end: restored viewport=(%d,%d %dx%d).", restored_viewport.x, restored_viewport.y, restored_viewport.cx, restored_viewport.cy);
+        gs_matrix_get(&restored_matrix);
+        const bool matrix_restored = std::memcmp(&caller_matrix, &restored_matrix, sizeof(matrix4)) == 0;
+        blog(LOG_INFO, "[3D Model Source][CROP] After private texrender: viewport=(%d,%d %dx%d), caller_matrix_restored=%s.",
+             restored_viewport.x, restored_viewport.y, restored_viewport.cx, restored_viewport.cy,
+             matrix_restored ? "YES" : "NO");
     }
 
     if (!model_pass && !data->effect_no_pass_logged) {
