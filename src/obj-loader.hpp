@@ -12,7 +12,11 @@ struct Vertex {
 struct Material {
     std::string name;
     std::string diffuse_map;
+    std::string metallic_map;
+    std::string roughness_map;
     std::array<float, 3> diffuse{1.0f, 1.0f, 1.0f};
+    float metallic = 0.0f;
+    float roughness = 0.5f;
     float opacity = 1.0f;
 };
 struct Submesh {
