@@ -67,25 +67,47 @@ bool upload_mesh(ModelSource *data)
         return false;
     }
 
-    // Same buffer construction API as the working Lua reference.
-    gs_render_start(true);
-    for (const auto &v : data->mesh.vertices) {
-        gs_vertex3f(v.position[0], v.position[1], v.position[2]);
-        gs_texcoord(v.uv[0], v.uv[1], 0);
-        gs_normal3f(v.normal[0], v.normal[1], v.normal[2]);
-        // The Lua reference also writes TEXCOORD1 for every vertex.
-        // Keep the vertex declaration identical even though our shader
-        // currently does not consume the auxiliary values.
-        gs_texcoord(0.5f, 0.5f, 1);
+    // Build an explicit OBS vertex layout. gs_render_save() in the previous
+    // port produced a buffer without the NORMAL stream on this runtime.
+    // Allocate all streams ourselves so POSITION, NORMAL, TEXCOORD0 and
+    // TEXCOORD1 are unambiguously present and have identical vertex counts.
+    const size_t count = data->mesh.vertices.size();
+    gs_vb_data *vb = gs_vbdata_create();
+    vb->num = count;
+    vb->points = static_cast<vec3 *>(bzalloc(sizeof(vec3) * count));
+    vb->normals = static_cast<vec3 *>(bzalloc(sizeof(vec3) * count));
+    vb->num_tex = 2;
+    vb->tvarray = static_cast<gs_tvertarray *>(bzalloc(sizeof(gs_tvertarray) * vb->num_tex));
+    vb->tvarray[0].width = 2;
+    vb->tvarray[0].array = bzalloc(sizeof(vec2) * count);
+    vb->tvarray[1].width = 2;
+    vb->tvarray[1].array = bzalloc(sizeof(vec2) * count);
+
+    auto *uv0 = static_cast<vec2 *>(vb->tvarray[0].array);
+    auto *uv1 = static_cast<vec2 *>(vb->tvarray[1].array);
+    for (size_t i = 0; i < count; ++i) {
+        const auto &v = data->mesh.vertices[i];
+        vec3_set(&vb->points[i], v.position[0], v.position[1], v.position[2]);
+        vec3_set(&vb->normals[i], v.normal[0], v.normal[1], v.normal[2]);
+        vec2_set(&uv0[i], v.uv[0], v.uv[1]);
+        vec2_set(&uv1[i], 0.5f, 0.5f);
     }
-    data->vertex_buffer = gs_render_save();
-    data->vertex_count = static_cast<uint32_t>(data->mesh.vertices.size());
+
+    if (data->vertex_buffer) {
+        gs_vertexbuffer_destroy(data->vertex_buffer);
+        data->vertex_buffer = nullptr;
+    }
+    data->vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
+    gs_vbdata_destroy(vb);
+    data->vertex_count = static_cast<uint32_t>(count);
+
     if (!data->vertex_buffer) {
-        blog(LOG_ERROR, "[3D Model Source] gs_render_save failed (%u vertices).", data->vertex_count);
+        blog(LOG_ERROR, "[3D Model Source] Explicit GPU vertex-buffer creation FAILED (%u vertices).",
+             data->vertex_count);
         return false;
     }
-    blog(LOG_INFO, "[3D Model Source] OBS render vertex buffer created (%u vertices, position/UV/normal).",
-         data->vertex_count);
+    blog(LOG_INFO, "[3D Model Source] Explicit GPU vertex buffer created: POSITION=%zu NORMAL=%zu TEXCOORD0=%zu TEXCOORD1=%zu.",
+         count, count, count, count);
     return true;
 }
 void load_model(ModelSource *data)
