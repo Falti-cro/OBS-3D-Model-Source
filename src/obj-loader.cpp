@@ -1,5 +1,7 @@
 #include "obj-loader.hpp"
 
+#include <obs-module.h>
+
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -54,48 +56,67 @@ std::filesystem::path resolve_texture_path(const std::filesystem::path &mtl_file
 {
     const std::filesystem::path source(value);
     std::error_code ec;
+    auto exists_file = [](const std::filesystem::path &candidate, const char *reason) {
+        std::error_code check_ec;
+        const bool exists = std::filesystem::is_regular_file(candidate, check_ec) && !check_ec;
+        blog(LOG_INFO, "[3D Model Source][TEXTURE PATH] candidate reason='%s' path='%s' result=%s%s",
+             reason, candidate.string().c_str(), exists ? "FOUND" : "not found",
+             check_ec ? check_ec.message().c_str() : "");
+        return exists;
+    };
 
-    // First honor the path exactly as authored if it exists.
-    if (std::filesystem::exists(source, ec) && !ec)
+    blog(LOG_INFO, "[3D Model Source][TEXTURE PATH] MTL='%s' raw-map-value='%s' parsed-source='%s' absolute=%s",
+         mtl_file.string().c_str(), value.c_str(), source.string().c_str(),
+         source.is_absolute() ? "yes" : "no");
+
+    if (exists_file(source, "as-authored"))
         return source.lexically_normal();
 
-    // Relative MTL paths are relative to the MTL file's directory.
     if (source.is_relative()) {
-        ec.clear();
         const auto beside_mtl = (mtl_file.parent_path() / source).lexically_normal();
-        if (std::filesystem::exists(beside_mtl, ec) && !ec)
+        if (exists_file(beside_mtl, "relative-to-mtl"))
             return beside_mtl;
     }
 
-    // Assets are often moved together while MTL files retain the creator's
-    // absolute Windows path. In that case, search the package's conventional
-    // local texture locations by filename.
     const auto filename = source.filename();
     if (!filename.empty()) {
         const auto beside_mtl = (mtl_file.parent_path() / filename).lexically_normal();
-        ec.clear();
-        if (std::filesystem::exists(beside_mtl, ec) && !ec)
+        if (exists_file(beside_mtl, "basename-beside-mtl"))
             return beside_mtl;
 
         const auto in_textures = (mtl_file.parent_path() / "textures" / filename).lexically_normal();
-        ec.clear();
-        if (std::filesystem::exists(in_textures, ec) && !ec)
+        if (exists_file(in_textures, "basename-in-textures-folder"))
             return in_textures;
     }
 
-    // Keep the original/resolved candidate so the renderer's warning names
-    // the path it attempted to open.
-    return source.is_absolute() ? source.lexically_normal()
-                                : (mtl_file.parent_path() / source).lexically_normal();
+    const auto fallback = source.is_absolute() ? source.lexically_normal()
+                                                : (mtl_file.parent_path() / source).lexically_normal();
+    blog(LOG_WARNING, "[3D Model Source][TEXTURE PATH] NO MATCH. Returning fallback candidate='%s'.",
+         fallback.string().c_str());
+    return fallback;
 }
 
 void load_mtl(const std::filesystem::path &file, Mesh &mesh)
 {
+    blog(LOG_INFO, "[3D Model Source][MTL] Opening material library: '%s'.", file.string().c_str());
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(file, ec);
+    blog(LOG_INFO, "[3D Model Source][MTL] File existence: %s%s.",
+         exists ? "YES" : "NO", ec ? ec.message().c_str() : "");
     std::ifstream in(file);
-    if (!in) return;
+    if (!in) {
+        blog(LOG_ERROR, "[3D Model Source][MTL] FAILED TO OPEN '%s'. Check mtllib name, spaces, path and permissions.",
+             file.string().c_str());
+        return;
+    }
+    blog(LOG_INFO, "[3D Model Source][MTL] File opened successfully.");
     Material *current = nullptr;
     std::string line;
+    size_t line_no = 0;
+    size_t parsed_materials = 0;
+    size_t parsed_maps = 0;
     while (std::getline(in, line)) {
+        ++line_no;
         std::istringstream row(line);
         std::string tag;
         row >> tag;
@@ -106,31 +127,61 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
             mesh.materials.push_back({});
             current = &mesh.materials.back();
             current->name = name;
+            ++parsed_materials;
+            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu NEW MATERIAL name='%s'.",
+                 line_no, name.c_str());
         } else if (current && tag == "Kd") {
             row >> current->diffuse[0] >> current->diffuse[1] >> current->diffuse[2];
+            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Kd=(%.5f,%.5f,%.5f).",
+                 line_no, current->name.c_str(), current->diffuse[0], current->diffuse[1], current->diffuse[2]);
         } else if (current && tag == "Pm") {
             row >> current->metallic;
+            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Pm metallic=%.5f.",
+                 line_no, current->name.c_str(), current->metallic);
         } else if (current && tag == "Pr") {
             row >> current->roughness;
+            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Pr roughness=%.5f.",
+                 line_no, current->name.c_str(), current->roughness);
         } else if (current && tag == "d") {
             row >> current->opacity;
+            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' opacity(d)=%.5f.",
+                 line_no, current->name.c_str(), current->opacity);
         } else if (current && tag == "Tr") {
             float transparency = 0.0f;
             row >> transparency;
             current->opacity = 1.0f - transparency;
+            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' transparency(Tr)=%.5f => opacity=%.5f.",
+                 line_no, current->name.c_str(), transparency, current->opacity);
         } else if (current && (tag == "map_Kd" || tag == "map_Pm" || tag == "map_Pr")) {
-            // Supports plain Wavefront/PBR map paths, including spaces.
-            // Advanced map options (such as -s/-o) are not interpreted.
             std::string value;
             std::getline(row >> std::ws, value);
+            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' directive='%s' raw='%s'.",
+                 line_no, current->name.c_str(), tag.c_str(), value.c_str());
             if (!value.empty()) {
                 const std::string resolved = resolve_texture_path(file, value).string();
+                ++parsed_maps;
                 if (tag == "map_Kd") current->diffuse_map = resolved;
                 else if (tag == "map_Pm") current->metallic_map = resolved;
                 else current->roughness_map = resolved;
+                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' %s resolved='%s'.",
+                     line_no, current->name.c_str(), tag.c_str(), resolved.c_str());
+            } else {
+                blog(LOG_WARNING, "[3D Model Source][MTL] line=%zu material='%s' directive='%s' has EMPTY filename.",
+                     line_no, current->name.c_str(), tag.c_str());
             }
+        } else if (tag.rfind("map_", 0) == 0 || tag == "bump" || tag == "map_Bump" ||
+                   tag == "norm" || tag == "disp" || tag == "decal" || tag == "refl" || tag == "map_d") {
+            std::string value;
+            std::getline(row >> std::ws, value);
+            blog(LOG_WARNING, "[3D Model Source][MTL] line=%zu material='%s' UNSUPPORTED TEXTURE DIRECTIVE '%s' raw='%s'.",
+                 line_no, current ? current->name.c_str() : "(before newmtl)", tag.c_str(), value.c_str());
+        } else {
+            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' unhandled directive='%s'.",
+                 line_no, current ? current->name.c_str() : "(none)", tag.c_str());
         }
     }
+    blog(LOG_INFO, "[3D Model Source][MTL] Finished '%s': materials=%zu, supported_texture_maps=%zu, stream_error=%s.",
+         file.string().c_str(), parsed_materials, parsed_maps, in.bad() ? "YES" : "no");
 }
 }
 
@@ -212,10 +263,26 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     if(mesh.vertices.empty()) { error="OBJ contains no renderable faces."; return false; }
 
     const std::filesystem::path obj_file(path);
+    blog(LOG_INFO, "[3D Model Source][OBJ] Parsed mtllib='%s'.", mesh.material_library.c_str());
     if (!mesh.material_library.empty()) {
         std::filesystem::path mtl_file(mesh.material_library);
         if (mtl_file.is_relative()) mtl_file = obj_file.parent_path() / mtl_file;
-        load_mtl(mtl_file.lexically_normal(), mesh);
+        mtl_file = mtl_file.lexically_normal();
+        blog(LOG_INFO, "[3D Model Source][OBJ] OBJ directory='%s'; resolved MTL='%s'.",
+             obj_file.parent_path().string().c_str(), mtl_file.string().c_str());
+        load_mtl(mtl_file, mesh);
+    } else {
+        blog(LOG_WARNING, "[3D Model Source][OBJ] NO mtllib directive found. Material library will not be loaded.");
+    }
+    blog(LOG_INFO, "[3D Model Source][OBJ] Material library summary: parsed_materials=%zu, submeshes=%zu.",
+         mesh.materials.size(), mesh.submeshes.size());
+    for (const auto &submesh : mesh.submeshes) {
+        bool matched = false;
+        for (const auto &material : mesh.materials)
+            if (material.name == submesh.material_name) { matched = true; break; }
+        blog(matched ? LOG_INFO : LOG_WARNING,
+             "[3D Model Source][OBJ] usemtl='%s' => %s in loaded MTL.",
+             submesh.material_name.c_str(), matched ? "MATCHED" : "NO MATCH");
     }
 
     // Center and normalize all submeshes using the same model bounds.
