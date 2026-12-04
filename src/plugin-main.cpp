@@ -264,8 +264,6 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->source = source;
     const char *path = obs_data_get_string(settings, "obj_path");
     if (path) data->path = path;
-    data->width = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "width")));
-    data->height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
     blog(LOG_INFO, "[3D Model Source] Creating source: OBJ='%s', output=%ux%u.",
          data->path.empty() ? "(not set)" : data->path.c_str(), data->width, data->height);
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
@@ -394,13 +392,7 @@ void source_update(void *opaque, obs_data_t *settings)
     }
 
     const bool path_changed = new_path != data->path;
-    const uint32_t new_width = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "width")));
-    const uint32_t new_height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
-    const uint32_t old_width = data->width;
-    const uint32_t old_height = data->height;
     data->path = new_path;
-    data->width = new_width;
-    data->height = new_height;
     const float old_position[3] = {data->position[0], data->position[1], data->position[2]};
     const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
     const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
@@ -445,10 +437,6 @@ void source_update(void *opaque, obs_data_t *settings)
                  axis[i], old_scale[i], data->scale[i]);
             transform_changed = true;
         }
-    }
-    if (old_width != data->width || old_height != data->height) {
-        blog(LOG_INFO, "[3D Model Source] Parameter changed: Output size %ux%u -> %ux%u.",
-             old_width, old_height, data->width, data->height);
     }
     const char *camera_names[] = {"Orbit X", "Orbit Y", "Zoom", "Pan X", "Pan Y"};
     const float new_camera[5] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_pan_x, data->camera_pan_y};
@@ -659,6 +647,10 @@ obs_properties_t *source_properties(void *)
 {
     obs_properties_t *props = obs_properties_create();
 
+    // File selection is independent and stays at the very top of the properties.
+    obs_properties_add_path(props, "obj_path", "OBJ file", OBS_PATH_FILE,
+                            "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
+
     // Object section: transforms are deliberately presented in the requested order.
     obs_properties_t *object = obs_properties_create();
     const char *axes[] = {"X", "Y", "Z"};
@@ -677,10 +669,6 @@ obs_properties_t *source_properties(void *)
         const std::string label = std::string("Position ") + axes[i];
         obs_properties_add_float(object, pos[i], label.c_str(), -100.0, 100.0, 0.01);
     }
-    obs_properties_add_path(object, "obj_path", "OBJ file", OBS_PATH_FILE,
-                            "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
-    obs_properties_add_int(object, "width", "Output width", 16, 8192, 16);
-    obs_properties_add_int(object, "height", "Output height", 16, 8192, 16);
     obs_properties_add_group(props, "object_section", "Object", OBS_GROUP_NORMAL, object);
 
     // Lighting section: normalized direction vector and independent light levels.
@@ -690,7 +678,7 @@ obs_properties_t *source_properties(void *)
     obs_properties_add_float_slider(lighting, "light_z", "Main Light Direction Z", -1.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 3.0, 0.01);
     obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 1.0, 0.01);
-    obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 3.0, 0.01);
+    obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_group(props, "lighting_section", "Lighting", OBS_GROUP_NORMAL, lighting);
 
     // Camera section: orbit controls intentionally deferred; keep only zoom and pan.
@@ -704,8 +692,6 @@ obs_properties_t *source_properties(void *)
 
 void source_defaults(obs_data_t *settings)
 {
-    obs_data_set_default_int(settings, "width", 1280);
-    obs_data_set_default_int(settings, "height", 720);
 
     // Resettable transform defaults. The OBJ path is intentionally not
     // defaulted: OBS' Defaults button must not discard the selected model.
