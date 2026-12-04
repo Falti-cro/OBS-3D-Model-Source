@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 #include "obj-loader.hpp"
 
@@ -397,7 +398,7 @@ void source_render(void *opaque, gs_effect_t *)
     for (const auto &material : data->render_materials) {
         vec4 diffuse;
         vec4_set(&diffuse, material.material.diffuse[0], material.material.diffuse[1],
-                 material.material.diffuse[2], material.material.opacity);
+                 material.material.diffuse[2], 1.0f);
         gs_effect_set_vec4(data->param_diffuse_color, &diffuse);
         gs_effect_set_float(data->param_opacity, material.material.opacity);
         gs_effect_set_float(data->param_use_texture, material.texture ? 1.0f : 0.0f);
