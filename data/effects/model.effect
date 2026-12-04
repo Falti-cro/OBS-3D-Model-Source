@@ -139,7 +139,11 @@ float4 PSModel(ModelOutput v) : TARGET {
 
     float3 N = normalize(v.normal);
     float3 V = normalize(float3(0.0, 0.0, 1.0));
-    float3 L = normalize(float3(light_x, light_y, light_z));
+    float3 light_vector = float3(light_x, light_y, light_z);
+    float light_length = length(light_vector);
+    float3 L = light_length > 0.0001
+        ? light_vector / light_length
+        : normalize(float3(-0.4, 0.7, -0.6));
     float3 H = normalize(V + L);
     float NdotL = saturate(dot(N, L));
     float NdotV = max(saturate(dot(N, V)), 0.001);
