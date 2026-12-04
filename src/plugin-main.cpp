@@ -407,16 +407,16 @@ void source_update(void *opaque, obs_data_t *settings)
     const float new_camera[5] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_pan_x, data->camera_pan_y};
     for (int i = 0; i < 5; ++i) {
         if (old_camera[i] != new_camera[i]) {
-            blog(LOG_INFO, "[3D Model Source] Camera control changed: %s: %.4f -> %.4f.", camera_names[i], old_camera[i], new_camera[i]);
+            // blog(LOG_INFO, "[3D Model Source] Camera control changed: %s: %.4f -> %.4f.", camera_names[i], old_camera[i], new_camera[i]);
             transform_changed = true;
         }
     }
     if (transform_changed) {
-        blog(LOG_INFO,
-             "[3D Model Source] Active transform: position=(%.4f, %.4f, %.4f) px, rotation=(%.4f, %.4f, %.4f) deg, scale=(%.4f, %.4f, %.4f).",
-             data->position[0], data->position[1], data->position[2],
-             data->rotation[0], data->rotation[1], data->rotation[2],
-             data->scale[0], data->scale[1], data->scale[2]);
+        // blog(LOG_INFO,
+        //      "[3D Model Source] Active transform: position=(%.4f, %.4f, %.4f) px, rotation=(%.4f, %.4f, %.4f) deg, scale=(%.4f, %.4f, %.4f).",
+        //      data->position[0], data->position[1], data->position[2],
+        //      data->rotation[0], data->rotation[1], data->rotation[2],
+        //      data->scale[0], data->scale[1], data->scale[2]);
     }
     if (path_changed) {
         blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
