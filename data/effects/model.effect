@@ -228,7 +228,8 @@ float4 PSModel(ModelOutput v) : TARGET {
     float k = (rough + 1.0) * (rough + 1.0) / 8.0;
     float G = GeometrySchlickGGX(NdotV, k) * GeometrySchlickGGX(max(NdotL, 0.001), k);
     float3 specular = (D * G * F) / max(4.0 * NdotV * max(NdotL, 0.001), 0.001);
-    specular *= max(specular_intensity, 0.0);
+    bool specularEnabled = illumination_model >= 2.0;
+    specular *= specularEnabled ? max(specular_intensity, 0.0) : 0.0;
     float3 diffuseWeight = (1.0 - F) * (1.0 - metal);
     float3 direct = (diffuseWeight * base_color.rgb / 3.14159265 + specular) *
                     NdotL * max(light_intensity, 0.0);
@@ -237,7 +238,6 @@ float4 PSModel(ModelOutput v) : TARGET {
     float3 ambient = has_ambient > 0.5
         ? ambient_color.rgb * max(ambient_intensity, 0.0) : ambientFallback;
     float3 environment = float3(0.0, 0.0, 0.0);
-    bool specularEnabled = illumination_model >= 2.0;
     if (use_environment > 0.5 && specularEnabled) {
         float3 reflectionDirection = reflect(-V, N);
         float3 environmentRadiance = SampleEnvironment(reflectionDirection, rough);
@@ -250,8 +250,6 @@ float4 PSModel(ModelOutput v) : TARGET {
     float3 emission = has_emissive > 0.5 ? emissive_color.rgb : float3(0.0, 0.0, 0.0);
     if (illumination_model < 0.5)
         return float4(base_color.rgb + emission, base_color.a * opacity);
-    if (!specularEnabled)
-        specular = float3(0.0, 0.0, 0.0);
     return float4(ambient + direct + environment + emission, base_color.a * opacity);
 }
 // Lightweight FXAA-style edge smoothing. This is a single additional
