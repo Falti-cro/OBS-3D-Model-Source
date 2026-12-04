@@ -130,16 +130,47 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
             ++parsed_materials;
             blog(LOG_INFO, "[3D Model Source][MTL] line=%zu NEW MATERIAL name='%s'.",
                  line_no, name.c_str());
-        } else if (current && tag == "Kd") {
-            row >> current->diffuse[0] >> current->diffuse[1] >> current->diffuse[2];
-            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Kd=(%.5f,%.5f,%.5f).",
-                 line_no, current->name.c_str(), current->diffuse[0], current->diffuse[1], current->diffuse[2]);
+        } else if (current && (tag == "Ka" || tag == "Kd" || tag == "Ks" || tag == "Ke")) {
+            std::array<float, 3> *color = tag == "Ka" ? &current->ambient :
+                                         tag == "Ks" ? &current->specular :
+                                         tag == "Ke" ? &current->emissive : &current->diffuse;
+            if (row >> (*color)[0] >> (*color)[1] >> (*color)[2]) {
+                if (tag == "Ka") current->has_ambient = true;
+                else if (tag == "Ks") current->has_specular = true;
+                else if (tag == "Ke") current->has_emissive = true;
+                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' %s=(%.5f,%.5f,%.5f).",
+                     line_no, current->name.c_str(), tag.c_str(), (*color)[0], (*color)[1], (*color)[2]);
+            } else {
+                blog(LOG_WARNING, "[3D Model Source][MTL] line=%zu material='%s' invalid %s color.",
+                     line_no, current->name.c_str(), tag.c_str());
+            }
+        } else if (current && tag == "Ns") {
+            if (row >> current->shininess) {
+                current->shininess = std::max(0.0f, current->shininess);
+                current->has_shininess = true;
+                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Ns shininess=%.5f.",
+                     line_no, current->name.c_str(), current->shininess);
+            }
+        } else if (current && tag == "Ni") {
+            if (row >> current->optical_density) {
+                current->optical_density = std::max(1.0f, current->optical_density);
+                current->has_optical_density = true;
+                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Ni optical_density=%.5f.",
+                     line_no, current->name.c_str(), current->optical_density);
+            }
+        } else if (current && tag == "illum") {
+            if (row >> current->illumination_model) {
+                current->illumination_model = std::clamp(current->illumination_model, 0, 10);
+                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' illum model=%d.",
+                     line_no, current->name.c_str(), current->illumination_model);
+            }
         } else if (current && tag == "Pm") {
             row >> current->metallic;
             blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Pm metallic=%.5f.",
                  line_no, current->name.c_str(), current->metallic);
         } else if (current && tag == "Pr") {
             row >> current->roughness;
+            current->has_roughness = true;
             blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Pr roughness=%.5f.",
                  line_no, current->name.c_str(), current->roughness);
         } else if (current && tag == "d") {

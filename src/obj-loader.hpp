@@ -14,7 +14,15 @@ struct Material {
     std::string diffuse_map;
     std::string metallic_map;
     std::string roughness_map;
+    std::array<float, 3> ambient{0.0f, 0.0f, 0.0f};
     std::array<float, 3> diffuse{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> specular{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> emissive{0.0f, 0.0f, 0.0f};
+    float shininess = 0.0f;
+    float optical_density = 1.0f;
+    int illumination_model = 2;
+    bool has_ambient = false, has_specular = false, has_emissive = false;
+    bool has_shininess = false, has_optical_density = false, has_roughness = false;
     float metallic = 0.0f;
     float roughness = 0.5f;
     float opacity = 1.0f;

@@ -31,6 +31,18 @@ uniform float use_environment;
 uniform texture2d diffuse_tex;
 uniform texture2d metallic_tex;
 uniform texture2d roughness_tex;
+uniform float4 ambient_color;
+uniform float4 specular_color;
+uniform float4 emissive_color;
+uniform float shininess;
+uniform float optical_density;
+uniform float illumination_model;
+uniform float has_ambient;
+uniform float has_specular;
+uniform float has_emissive;
+uniform float has_shininess;
+uniform float has_optical_density;
+uniform float has_roughness;
 uniform float4 diffuse_color;
 uniform float opacity;
 uniform float use_texture;
@@ -198,7 +210,18 @@ float4 PSModel(ModelOutput v) : TARGET {
     float NdotH = saturate(dot(N, H));
     float HdotV = saturate(dot(H, V));
 
-    float3 F0 = lerp(float3(0.04, 0.04, 0.04), base_color.rgb, metal);
+    // Convert MTL's Phong exponent Ns to an approximate PBR roughness,
+    // but never override an explicitly supplied Pr or roughness map.
+    if (has_shininess > 0.5 && has_roughness < 0.5 && use_roughness_map < 0.5)
+        rough = clamp(sqrt(2.0 / (max(shininess, 0.0) + 2.0)), 0.04, 1.0);
+
+    // MTL Ni is the dielectric index of refraction; derive normal-incidence F0.
+    float ior = max(optical_density, 1.0);
+    float dielectricF0 = has_optical_density > 0.5
+        ? pow((ior - 1.0) / (ior + 1.0), 2.0) : 0.04;
+    float3 F0 = has_specular > 0.5
+        ? saturate(specular_color.rgb)
+        : lerp(float3(dielectricF0, dielectricF0, dielectricF0), base_color.rgb, metal);
     float3 F = FresnelSchlick(HdotV, F0);
     float a = rough * rough;
     float D = DistributionGGX(NdotH, a);
@@ -209,16 +232,27 @@ float4 PSModel(ModelOutput v) : TARGET {
     float3 diffuseWeight = (1.0 - F) * (1.0 - metal);
     float3 direct = (diffuseWeight * base_color.rgb / 3.14159265 + specular) *
                     NdotL * max(light_intensity, 0.0);
-    float3 ambient = base_color.rgb * (max(ambient_intensity, 0.0) * (1.0 - metal)) +
-                     F0 * 0.025 * max(ambient_intensity, 0.0);
+    float3 ambientFallback = base_color.rgb * (max(ambient_intensity, 0.0) * (1.0 - metal)) +
+                             F0 * 0.025 * max(ambient_intensity, 0.0);
+    float3 ambient = has_ambient > 0.5
+        ? ambient_color.rgb * max(ambient_intensity, 0.0) : ambientFallback;
     float3 environment = float3(0.0, 0.0, 0.0);
-    if (use_environment > 0.5) {
+    bool specularEnabled = illumination_model >= 2.0;
+    if (use_environment > 0.5 && specularEnabled) {
         float3 reflectionDirection = reflect(-V, N);
         float3 environmentRadiance = SampleEnvironment(reflectionDirection, rough);
         environment = environmentRadiance * F * max(environment_intensity, 0.0) *
                       max(specular_intensity, 0.0);
     }
-    return float4(ambient + direct + environment, base_color.a * opacity);
+    // illum 0 is unlit; illum 1 is diffuse-only. Models 2-10 use the
+    // common specular PBR approximation; advanced refraction modes are not
+    // physically simulated by this real-time renderer.
+    float3 emission = has_emissive > 0.5 ? emissive_color.rgb : float3(0.0, 0.0, 0.0);
+    if (illumination_model < 0.5)
+        return float4(base_color.rgb + emission, base_color.a * opacity);
+    if (!specularEnabled)
+        specular = float3(0.0, 0.0, 0.0);
+    return float4(ambient + direct + environment + emission, base_color.a * opacity);
 }
 // Lightweight FXAA-style edge smoothing. This is a single additional
 // pixel-shader pass over the already rendered model texture; it requires no

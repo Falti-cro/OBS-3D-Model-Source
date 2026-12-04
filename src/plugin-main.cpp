@@ -59,6 +59,18 @@ struct ModelSource {
     gs_eparam_t *param_environment_intensity = nullptr;
     gs_eparam_t *param_use_environment = nullptr;
     gs_eparam_t *param_diffuse_tex = nullptr;
+    gs_eparam_t *param_ambient_color = nullptr;
+    gs_eparam_t *param_specular_color = nullptr;
+    gs_eparam_t *param_emissive_color = nullptr;
+    gs_eparam_t *param_shininess = nullptr;
+    gs_eparam_t *param_optical_density = nullptr;
+    gs_eparam_t *param_illumination_model = nullptr;
+    gs_eparam_t *param_has_ambient = nullptr;
+    gs_eparam_t *param_has_specular = nullptr;
+    gs_eparam_t *param_has_emissive = nullptr;
+    gs_eparam_t *param_has_shininess = nullptr;
+    gs_eparam_t *param_has_optical_density = nullptr;
+    gs_eparam_t *param_has_roughness = nullptr;
     gs_eparam_t *param_diffuse_color = nullptr;
     gs_eparam_t *param_opacity = nullptr;
     gs_eparam_t *param_use_texture = nullptr;
@@ -617,6 +629,18 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_environment_intensity = gs_effect_get_param_by_name(data->effect, "environment_intensity");
         data->param_use_environment = gs_effect_get_param_by_name(data->effect, "use_environment");
         data->param_diffuse_tex = gs_effect_get_param_by_name(data->effect, "diffuse_tex");
+        data->param_ambient_color = gs_effect_get_param_by_name(data->effect, "ambient_color");
+        data->param_specular_color = gs_effect_get_param_by_name(data->effect, "specular_color");
+        data->param_emissive_color = gs_effect_get_param_by_name(data->effect, "emissive_color");
+        data->param_shininess = gs_effect_get_param_by_name(data->effect, "shininess");
+        data->param_optical_density = gs_effect_get_param_by_name(data->effect, "optical_density");
+        data->param_illumination_model = gs_effect_get_param_by_name(data->effect, "illumination_model");
+        data->param_has_ambient = gs_effect_get_param_by_name(data->effect, "has_ambient");
+        data->param_has_specular = gs_effect_get_param_by_name(data->effect, "has_specular");
+        data->param_has_emissive = gs_effect_get_param_by_name(data->effect, "has_emissive");
+        data->param_has_shininess = gs_effect_get_param_by_name(data->effect, "has_shininess");
+        data->param_has_optical_density = gs_effect_get_param_by_name(data->effect, "has_optical_density");
+        data->param_has_roughness = gs_effect_get_param_by_name(data->effect, "has_roughness");
         data->param_diffuse_color = gs_effect_get_param_by_name(data->effect, "diffuse_color");
         data->param_opacity = gs_effect_get_param_by_name(data->effect, "opacity");
         data->param_use_texture = gs_effect_get_param_by_name(data->effect, "use_texture");
@@ -636,7 +660,11 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_light_x || !data->param_light_y || !data->param_light_z ||
             !data->param_light_intensity || !data->param_ambient_intensity || !data->param_specular_intensity ||
             !data->param_environment_tex || !data->param_environment_intensity || !data->param_use_environment ||
-            !data->param_diffuse_tex || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture ||
+            !data->param_diffuse_tex || !data->param_ambient_color || !data->param_specular_color ||
+            !data->param_emissive_color || !data->param_shininess || !data->param_optical_density ||
+            !data->param_illumination_model || !data->param_has_ambient || !data->param_has_specular ||
+            !data->param_has_emissive || !data->param_has_shininess || !data->param_has_optical_density ||
+            !data->param_has_roughness || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture ||
             !data->param_metallic || !data->param_roughness || !data->param_metallic_tex ||
             !data->param_roughness_tex || !data->param_use_metallic_map || !data->param_use_roughness_map) {
             blog(LOG_ERROR, "[3D Model Source] Required model.effect parameters are missing.");
@@ -906,6 +934,22 @@ void source_render(void *opaque, gs_effect_t *)
         vec4 diffuse;
         vec4_set(&diffuse, material.material.diffuse[0], material.material.diffuse[1],
                  material.material.diffuse[2], 1.0f);
+        vec4 ambient_color, specular_color, emissive_color;
+        vec4_set(&ambient_color, material.material.ambient[0], material.material.ambient[1], material.material.ambient[2], 1.0f);
+        vec4_set(&specular_color, material.material.specular[0], material.material.specular[1], material.material.specular[2], 1.0f);
+        vec4_set(&emissive_color, material.material.emissive[0], material.material.emissive[1], material.material.emissive[2], 1.0f);
+        gs_effect_set_vec4(data->param_ambient_color, &ambient_color);
+        gs_effect_set_vec4(data->param_specular_color, &specular_color);
+        gs_effect_set_vec4(data->param_emissive_color, &emissive_color);
+        gs_effect_set_float(data->param_shininess, material.material.shininess);
+        gs_effect_set_float(data->param_optical_density, material.material.optical_density);
+        gs_effect_set_float(data->param_illumination_model, static_cast<float>(material.material.illumination_model));
+        gs_effect_set_float(data->param_has_ambient, material.material.has_ambient ? 1.0f : 0.0f);
+        gs_effect_set_float(data->param_has_specular, material.material.has_specular ? 1.0f : 0.0f);
+        gs_effect_set_float(data->param_has_emissive, material.material.has_emissive ? 1.0f : 0.0f);
+        gs_effect_set_float(data->param_has_shininess, material.material.has_shininess ? 1.0f : 0.0f);
+        gs_effect_set_float(data->param_has_optical_density, material.material.has_optical_density ? 1.0f : 0.0f);
+        gs_effect_set_float(data->param_has_roughness, material.material.has_roughness ? 1.0f : 0.0f);
         gs_effect_set_vec4(data->param_diffuse_color, &diffuse);
         gs_effect_set_float(data->param_opacity, material.material.opacity);
         gs_effect_set_float(data->param_use_texture, material.texture ? 1.0f : 0.0f);
