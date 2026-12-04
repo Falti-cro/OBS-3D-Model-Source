@@ -686,7 +686,11 @@ void source_render(void *opaque, gs_effect_t *)
     // culled on backends whose projection flips the screen-space orientation.
     gs_set_cull_mode(GS_NEITHER);
 
-    // Match the Lua source's own Draw pass; no OBS default-effect wrapper.
+    // FXAA also consumes the render-target dimensions. Set them explicitly
+    // immediately before Draw so the post-process pass never inherits stale
+    // or unset effect parameters from the model pass.
+    gs_effect_set_float(data->param_width, static_cast<float>(data->width));
+    gs_effect_set_float(data->param_height, static_cast<float>(data->height));
     gs_effect_set_texture(data->param_target_tex, texture);
     bool output_pass = false;
     while (gs_effect_loop(data->effect, "Draw")) {
