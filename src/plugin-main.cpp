@@ -65,8 +65,8 @@ struct ModelSource {
     gs_texture_t *fallback_texture = nullptr;
     gs_texrender_t *target = nullptr;
     gs_stagesurf_t *readback = nullptr;
-    uint32_t width = 1280;
-    uint32_t height = 720;
+    uint32_t width = 1920;
+    uint32_t height = 1080;
     uint32_t vertex_count = 0;
     float position[3] = {0.0f, 0.0f, 0.0f};
     float rotation[3] = {0.0f, 0.0f, 0.0f};
