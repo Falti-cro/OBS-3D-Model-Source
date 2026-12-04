@@ -247,12 +247,6 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
-    data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
-    data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
-    data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
-    if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
-    data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
-    data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -370,6 +364,12 @@ void source_update(void *opaque, obs_data_t *settings)
     const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
     const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
     const float old_camera[5] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_pan_x, data->camera_pan_y};
+    data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
+    data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
+    data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
+    if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
+    data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
+    data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
