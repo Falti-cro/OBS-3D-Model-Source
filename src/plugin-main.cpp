@@ -248,7 +248,7 @@ bool plugin_properties_window_is_active()
     HWND active = GetForegroundWindow();
     if (!active) return false;
     wchar_t title[512] = {};
-    GetWindowTextW(active, title, static_cast<int>(std::size(title)));
+    GetWindowTextW(active, title, 512);
     const std::wstring window_title(title);
     if (window_title.empty()) return false;
     std::lock_guard<std::mutex> lock(source_names_mutex);
@@ -256,7 +256,7 @@ bool plugin_properties_window_is_active()
         if (name.empty()) continue;
         const int chars = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, nullptr, 0);
         if (chars <= 1) continue;
-        std::wstring wide_name(static_cast<size_t>(chars), L'\\0');
+        std::wstring wide_name(static_cast<size_t>(chars), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wide_name.data(), chars);
         wide_name.resize(static_cast<size_t>(chars - 1));
         if (window_title.find(wide_name) != std::wstring::npos &&
