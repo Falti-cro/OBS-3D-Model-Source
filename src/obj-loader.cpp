@@ -49,6 +49,46 @@ std::array<float, 3> face_normal(const Vertex &a, const Vertex &b, const Vertex 
     return n;
 }
 
+std::filesystem::path resolve_texture_path(const std::filesystem::path &mtl_file,
+                                                     const std::string &value)
+{
+    const std::filesystem::path source(value);
+    std::error_code ec;
+
+    // First honor the path exactly as authored if it exists.
+    if (std::filesystem::exists(source, ec) && !ec)
+        return source.lexically_normal();
+
+    // Relative MTL paths are relative to the MTL file's directory.
+    if (source.is_relative()) {
+        ec.clear();
+        const auto beside_mtl = (mtl_file.parent_path() / source).lexically_normal();
+        if (std::filesystem::exists(beside_mtl, ec) && !ec)
+            return beside_mtl;
+    }
+
+    // Assets are often moved together while MTL files retain the creator's
+    // absolute Windows path. In that case, search the package's conventional
+    // local texture locations by filename.
+    const auto filename = source.filename();
+    if (!filename.empty()) {
+        const auto beside_mtl = (mtl_file.parent_path() / filename).lexically_normal();
+        ec.clear();
+        if (std::filesystem::exists(beside_mtl, ec) && !ec)
+            return beside_mtl;
+
+        const auto in_textures = (mtl_file.parent_path() / "textures" / filename).lexically_normal();
+        ec.clear();
+        if (std::filesystem::exists(in_textures, ec) && !ec)
+            return in_textures;
+    }
+
+    // Keep the original/resolved candidate so the renderer's warning names
+    // the path it attempted to open.
+    return source.is_absolute() ? source.lexically_normal()
+                                : (mtl_file.parent_path() / source).lexically_normal();
+}
+
 void load_mtl(const std::filesystem::path &file, Mesh &mesh)
 {
     std::ifstream in(file);
@@ -84,9 +124,7 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
             std::string value;
             std::getline(row >> std::ws, value);
             if (!value.empty()) {
-                std::filesystem::path texture(value);
-                if (texture.is_relative()) texture = file.parent_path() / texture;
-                const std::string resolved = texture.lexically_normal().string();
+                const std::string resolved = resolve_texture_path(file, value).string();
                 if (tag == "map_Kd") current->diffuse_map = resolved;
                 else if (tag == "map_Pm") current->metallic_map = resolved;
                 else current->roughness_map = resolved;
