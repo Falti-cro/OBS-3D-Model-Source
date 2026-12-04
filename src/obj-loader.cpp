@@ -187,8 +187,22 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
 
 bool load(const std::string &path, Mesh &mesh, std::string &error)
 {
+    blog(LOG_INFO, "[3D Model Source][OBJ] ===== BEGIN OBJ LOAD =====");
+    blog(LOG_INFO, "[3D Model Source][OBJ] Opening file='%s'.", path.c_str());
+    std::error_code file_ec;
+    const bool file_exists = std::filesystem::is_regular_file(path, file_ec);
+    const auto file_size = file_exists ? std::filesystem::file_size(path, file_ec) : 0;
+    blog(LOG_INFO, "[3D Model Source][OBJ] File check: exists=%s size=%llu bytes%s.",
+         file_exists ? "YES" : "NO",
+         static_cast<unsigned long long>(file_size),
+         file_ec ? file_ec.message().c_str() : "");
     std::ifstream in(path);
-    if (!in) { error = "Cannot open OBJ file: " + path; return false; }
+    if (!in) {
+        error = "Cannot open OBJ file: " + path;
+        blog(LOG_ERROR, "[3D Model Source][OBJ] OPEN FAILED: '%s'.", path.c_str());
+        return false;
+    }
+    blog(LOG_INFO, "[3D Model Source][OBJ] File opened successfully; parsing begins.");
 
     std::vector<std::array<float, 3>> positions, normals;
     std::vector<std::array<float, 2>> texcoords;
@@ -209,6 +223,8 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
 
     std::string line;
     size_t line_no = 0;
+    size_t face_count = 0;
+    size_t usemtl_count = 0;
     while (std::getline(in, line)) {
         ++line_no;
         std::istringstream row(line);
@@ -231,7 +247,11 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
             std::getline(row >> std::ws, mesh.material_library);
         } else if (tag == "usemtl") {
             std::getline(row >> std::ws, active_material);
+            ++usemtl_count;
+            blog(LOG_INFO, "[3D Model Source][OBJ] line=%zu usemtl='%s'.",
+                 line_no, active_material.c_str());
         } else if (tag == "f") {
+            ++face_count;
             std::vector<Vertex> face;
             std::string item;
             while (row >> item) {
@@ -260,7 +280,20 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
             }
         }
     }
-    if(mesh.vertices.empty()) { error="OBJ contains no renderable faces."; return false; }
+    if (in.bad()) {
+        error = "I/O error while reading OBJ file: " + path;
+        blog(LOG_ERROR, "[3D Model Source][OBJ] READ ERROR after line=%zu.", line_no);
+        return false;
+    }
+    if(mesh.vertices.empty()) {
+        error="OBJ contains no renderable faces.";
+        blog(LOG_ERROR, "[3D Model Source][OBJ] Parse finished but no renderable faces were found (lines=%zu, positions=%zu, normals=%zu, texcoords=%zu).",
+             line_no, positions.size(), normals.size(), texcoords.size());
+        return false;
+    }
+    blog(LOG_INFO, "[3D Model Source][OBJ] Parse summary: lines=%zu positions=%zu texcoords=%zu normals=%zu faces=%zu usemtl=%zu triangle_vertices=%zu.",
+         line_no, positions.size(), texcoords.size(), normals.size(), face_count,
+         usemtl_count, mesh.vertices.size());
 
     const std::filesystem::path obj_file(path);
     blog(LOG_INFO, "[3D Model Source][OBJ] Parsed mtllib='%s'.", mesh.material_library.c_str());
@@ -298,6 +331,10 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     for(Submesh &submesh:mesh.submeshes)
         for(Vertex &v:submesh.vertices)
             for(int k=0;k<3;++k) v.position[k]=(v.position[k]-center[k])*normalize;
+    blog(LOG_INFO, "[3D Model Source][OBJ] Normalization: bounds min=(%.6f,%.6f,%.6f) max=(%.6f,%.6f,%.6f), center=(%.6f,%.6f,%.6f), max_extent=%.6f, factor=%.6f.",
+         lo[0], lo[1], lo[2], hi[0], hi[1], hi[2],
+         center[0], center[1], center[2], extent, normalize);
+    blog(LOG_INFO, "[3D Model Source][OBJ] ===== OBJ LOAD COMPLETE =====");
     return true;
 }
 }
