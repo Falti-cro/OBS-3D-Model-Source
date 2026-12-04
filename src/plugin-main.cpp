@@ -73,6 +73,10 @@ bool upload_mesh(ModelSource *data)
         gs_vertex3f(v.position[0], v.position[1], v.position[2]);
         gs_texcoord(v.uv[0], v.uv[1], 0);
         gs_normal3f(v.normal[0], v.normal[1], v.normal[2]);
+        // The Lua reference also writes TEXCOORD1 for every vertex.
+        // Keep the vertex declaration identical even though our shader
+        // currently does not consume the auxiliary values.
+        gs_texcoord(0.5f, 0.5f, 1);
     }
     data->vertex_buffer = gs_render_save();
     data->vertex_count = static_cast<uint32_t>(data->mesh.vertices.size());
