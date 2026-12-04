@@ -241,7 +241,20 @@ void source_update(void *opaque, obs_data_t *settings)
 {
     auto *data = static_cast<ModelSource *>(opaque);
     const char *path = obs_data_get_string(settings, "obj_path");
-    const std::string new_path = path ? path : "";
+    std::string new_path = path ? path : "";
+
+    // OBS' built-in Defaults button resets every setting, including obj_path.
+    // An empty path here means the user reset the numeric controls, not that
+    // the already-loaded model should be unloaded. Preserve and write back the
+    // current path so both the renderer and the properties field keep it.
+    if (new_path.empty() && !data->path.empty()) {
+        blog(LOG_INFO,
+             "[3D Model Source] Defaults reset detected: preserving loaded OBJ '%s'.",
+             data->path.c_str());
+        new_path = data->path;
+        obs_data_set_string(settings, "obj_path", data->path.c_str());
+    }
+
     const bool path_changed = new_path != data->path;
     const uint32_t new_width = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "width")));
     const uint32_t new_height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
@@ -476,6 +489,15 @@ void source_defaults(obs_data_t *settings)
 {
     obs_data_set_default_int(settings, "width", 1280);
     obs_data_set_default_int(settings, "height", 720);
+
+    // Resettable transform defaults. The OBJ path is intentionally not
+    // defaulted: OBS' Defaults button must not discard the selected model.
+    obs_data_set_default_double(settings, "position_x", 0.0);
+    obs_data_set_default_double(settings, "position_y", 0.0);
+    obs_data_set_default_double(settings, "position_z", 0.0);
+    obs_data_set_default_double(settings, "rotation_x", 0.0);
+    obs_data_set_default_double(settings, "rotation_y", 0.0);
+    obs_data_set_default_double(settings, "rotation_z", 0.0);
     obs_data_set_default_double(settings, "scale_x", 1.0);
     obs_data_set_default_double(settings, "scale_y", 1.0);
     obs_data_set_default_double(settings, "scale_z", 1.0);
