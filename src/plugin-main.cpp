@@ -19,6 +19,12 @@ struct ModelSource {
     obj::Mesh mesh;
     std::string error;
     gs_effect_t *effect = nullptr;
+    gs_eparam_t *param_target_tex = nullptr;
+    gs_eparam_t *param_width = nullptr;
+    gs_eparam_t *param_height = nullptr;
+    gs_eparam_t *param_scale_x = nullptr;
+    gs_eparam_t *param_scale_y = nullptr;
+    gs_eparam_t *param_scale_z = nullptr;
     gs_vertbuffer_t *vertex_buffer = nullptr;
     gs_texrender_t *target = nullptr;
     uint32_t width = 1280;
@@ -61,30 +67,23 @@ bool upload_mesh(ModelSource *data)
         return false;
     }
 
-    blog(LOG_INFO, "[3D Model Source] Uploading %zu triangle vertices to GPU.",
-         data->mesh.vertices.size());
-    gs_vb_data *vb = gs_vbdata_create();
-    vb->num = data->mesh.vertices.size();
-    vb->points = static_cast<vec3 *>(bzalloc(sizeof(vec3) * vb->num));
-    vb->normals = static_cast<vec3 *>(bzalloc(sizeof(vec3) * vb->num));
-    for (size_t i = 0; i < vb->num; ++i) {
-        const auto &v = data->mesh.vertices[i];
-        vec3_set(&vb->points[i], v.position[0], v.position[1], v.position[2]);
-        vec3_set(&vb->normals[i], v.normal[0], v.normal[1], v.normal[2]);
+    // Same buffer construction API as the working Lua reference.
+    gs_render_start(true);
+    for (const auto &v : data->mesh.vertices) {
+        gs_vertex3f(v.position[0], v.position[1], v.position[2]);
+        gs_texcoord(v.uv[0], v.uv[1], 0);
+        gs_normal3f(v.normal[0], v.normal[1], v.normal[2]);
     }
-    data->vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
-    gs_vbdata_destroy(vb);
+    data->vertex_buffer = gs_render_save();
     data->vertex_count = static_cast<uint32_t>(data->mesh.vertices.size());
     if (!data->vertex_buffer) {
-        blog(LOG_ERROR, "[3D Model Source] GPU vertex-buffer creation FAILED (%u vertices).",
-             data->vertex_count);
+        blog(LOG_ERROR, "[3D Model Source] gs_render_save failed (%u vertices).", data->vertex_count);
         return false;
     }
-    blog(LOG_INFO, "[3D Model Source] GPU vertex buffer created successfully (%u vertices).",
+    blog(LOG_INFO, "[3D Model Source] OBS render vertex buffer created (%u vertices, position/UV/normal).",
          data->vertex_count);
     return true;
 }
-
 void load_model(ModelSource *data)
 {
     data->mesh = {};
@@ -147,8 +146,19 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         blog(LOG_ERROR, "[3D Model Source] GPU renderer initialization FAILED (target=%s, effect=%s).",
              data->target ? "OK" : "NULL", data->effect ? "OK" : "NULL");
     } else {
-        blog(LOG_INFO, "[3D Model Source] GPU renderer initialized successfully (clip-space geometry diagnostic).");
-        load_model(data);
+        data->param_target_tex = gs_effect_get_param_by_name(data->effect, "target_tex");
+        data->param_width = gs_effect_get_param_by_name(data->effect, "width");
+        data->param_height = gs_effect_get_param_by_name(data->effect, "height");
+        data->param_scale_x = gs_effect_get_param_by_name(data->effect, "scale_x");
+        data->param_scale_y = gs_effect_get_param_by_name(data->effect, "scale_y");
+        data->param_scale_z = gs_effect_get_param_by_name(data->effect, "scale_z");
+        if (!data->param_target_tex || !data->param_width || !data->param_height ||
+            !data->param_scale_x || !data->param_scale_y || !data->param_scale_z) {
+            blog(LOG_ERROR, "[3D Model Source] Required model.effect parameters are missing.");
+        } else {
+            blog(LOG_INFO, "[3D Model Source] Lua-reference renderer initialized (Custom1 + Draw techniques).");
+            load_model(data);
+        }
     }
     obs_leave_graphics();
     return data;
@@ -203,112 +213,69 @@ uint32_t source_height(void *opaque) { return static_cast<ModelSource *>(opaque)
 void source_render(void *opaque, gs_effect_t *)
 {
     auto *data = static_cast<ModelSource *>(opaque);
-    if (!data)
+    if (!data || !data->target || !data->effect || !data->vertex_buffer || !data->vertex_count)
         return;
 
-    if (!data->render_attempt_logged) {
-        blog(LOG_INFO, "[3D Model Source] First render callback: target=%s, effect=%s, vertex_buffer=%s, vertices=%u.",
-             data->target ? "OK" : "NULL",
-             data->effect ? "OK" : "NULL",
-             data->vertex_buffer ? "OK" : "NULL",
-             data->vertex_count);
-        data->render_attempt_logged = true;
-    }
-
-    if (!data->target || !data->effect || !data->vertex_buffer || !data->vertex_count) {
-        if (!data->render_blocked_logged) {
-            blog(LOG_ERROR, "[3D Model Source] Rendering blocked: target=%s, effect=%s, vertex_buffer=%s, vertices=%u. Check earlier load/initialization errors.",
-                 data->target ? "OK" : "NULL",
-                 data->effect ? "OK" : "NULL",
-                 data->vertex_buffer ? "OK" : "NULL",
-                 data->vertex_count);
-            data->render_blocked_logged = true;
-        }
-        return;
-    }
-
-    // OBS 28 marks a texrender as rendered in gs_texrender_end().
-    // Reset it before every frame; otherwise the next begin() returns false.
     gs_texrender_reset(data->target);
     if (!gs_texrender_begin(data->target, data->width, data->height)) {
         if (!data->texrender_failure_logged) {
-            blog(LOG_ERROR, "[3D Model Source] gs_texrender_begin FAILED for %ux%u render target.",
-                 data->width, data->height);
+            blog(LOG_ERROR, "[3D Model Source] gs_texrender_begin failed (%ux%u).", data->width, data->height);
             data->texrender_failure_logged = true;
         }
         return;
     }
 
-    // Stage-0 diagnostic: make the render target itself unmistakably visible.
-    // If this magenta rectangle is not visible in OBS, geometry and the model
-    // shader are not the cause; investigate texture output/compositing instead.
+    // Match the Lua source: ortho projection, depth test, Custom1 model pass.
     vec4 clear;
-    vec4_set(&clear, 1.0f, 0.0f, 1.0f, 1.0f);
-    gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &clear, 1.0f, 0);
+    vec4_zero(&clear);
+    gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &clear, 0.0f, 0);
+    gs_ortho(0.0f, static_cast<float>(data->width),
+             0.0f, static_cast<float>(data->height), -2000.0f, 2000.0f);
+    gs_enable_depth_test(true);
+    gs_depth_function(GS_GREATER);
+    gs_set_cull_mode(GS_BACK);
 
-    // Keep geometry drawing disabled during this stage-0 output test.
-    gs_enable_depth_test(false);
-    gs_set_cull_mode(GS_NEITHER);
+    gs_effect_set_float(data->param_width, static_cast<float>(data->width));
+    gs_effect_set_float(data->param_height, static_cast<float>(data->height));
+    gs_effect_set_float(data->param_scale_x, 180.0f * data->scale[0]);
+    gs_effect_set_float(data->param_scale_y, 180.0f * data->scale[1]);
+    gs_effect_set_float(data->param_scale_z, 180.0f * data->scale[2]);
 
-    // Deliberately skip gs_draw() here: this test isolates texrender creation,
-    // clearing, texture retrieval and OBS compositing from all OBJ/vertex/shader code.
-
+    bool model_pass = false;
+    while (gs_effect_loop(data->effect, "Custom1")) {
+        gs_load_vertexbuffer(data->vertex_buffer);
+        gs_draw(GS_TRIS, 0, data->vertex_count);
+        model_pass = true;
+    }
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
 
+    if (!model_pass && !data->effect_no_pass_logged) {
+        blog(LOG_ERROR, "[3D Model Source] Effect technique 'Custom1' executed no pass.");
+        data->effect_no_pass_logged = true;
+    }
+
     gs_texture_t *texture = gs_texrender_get_texture(data->target);
-    if (!texture) {
-        if (!data->render_blocked_logged) {
-            blog(LOG_ERROR, "[3D Model Source] Render finished, but gs_texrender_get_texture returned NULL.");
-            data->render_blocked_logged = true;
-        }
-        return;
+    if (!texture) return;
+
+    // Match the Lua source's own Draw pass; no OBS default-effect wrapper.
+    gs_effect_set_texture(data->param_target_tex, texture);
+    bool output_pass = false;
+    while (gs_effect_loop(data->effect, "Draw")) {
+        gs_draw_sprite_subregion(texture, 0, 0, 0, data->width, data->height);
+        output_pass = true;
     }
 
-    // OBS_SOURCE_CUSTOM_DRAW disables OBS' automatic default-effect wrapper.
-    // Therefore obs_source_draw() is invalid here ("no active effect").
-    // Draw the render-target texture explicitly with OBS' shared default effect.
-    gs_effect_t *output_effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
-    if (!output_effect) {
-        if (!data->render_blocked_logged) {
-            blog(LOG_ERROR, "[3D Model Source] OUTPUT FAILED: obs_get_base_effect(OBS_EFFECT_DEFAULT) returned NULL.");
-            data->render_blocked_logged = true;
-        }
-        return;
-    }
-
-    gs_eparam_t *image_param = gs_effect_get_param_by_name(output_effect, "image");
-    if (!image_param) {
-        if (!data->render_blocked_logged) {
-            blog(LOG_ERROR, "[3D Model Source] OUTPUT FAILED: default OBS effect has no 'image' parameter.");
-            data->render_blocked_logged = true;
-        }
-        return;
-    }
-
-    gs_effect_set_texture(image_param, texture);
-    bool output_pass_executed = false;
-    while (gs_effect_loop(output_effect, "Draw")) {
-        gs_draw_sprite(texture, 0, data->width, data->height);
-        output_pass_executed = true;
-    }
-
-    if (!output_pass_executed) {
-        if (!data->render_blocked_logged) {
-            blog(LOG_ERROR, "[3D Model Source] OUTPUT FAILED: OBS default effect technique 'Draw' executed no pass.");
-            data->render_blocked_logged = true;
-        }
-        return;
-    }
-
-    if (!data->render_success_logged) {
-        blog(LOG_INFO, "[3D Model Source] OUTPUT OK: render-target texture drawn with OBS default effect (%ux%u, %u vertices).",
+    if (output_pass && !data->render_success_logged) {
+        blog(LOG_INFO, "[3D Model Source] Lua-reference Custom1 + Draw passes executed (%ux%u, %u vertices).",
              data->width, data->height, data->vertex_count);
         data->render_success_logged = true;
+    } else if (!output_pass && !data->effect_no_pass_logged) {
+        blog(LOG_ERROR, "[3D Model Source] Effect technique 'Draw' executed no pass.");
+        data->effect_no_pass_logged = true;
     }
 }
-
 obs_properties_t *source_properties(void *)
 {
     obs_properties_t *props = obs_properties_create();

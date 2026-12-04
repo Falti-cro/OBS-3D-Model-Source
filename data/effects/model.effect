@@ -1,31 +1,64 @@
-struct VertIn {
-    float4 pos : POSITION;
+uniform float4x4 ViewProj;
+uniform texture2d target_tex;
+uniform float width;
+uniform float height;
+uniform float scale_x;
+uniform float scale_y;
+uniform float scale_z;
+
+sampler_state textureSampler {
+    Filter = Linear;
+    AddressU = Clamp;
+    AddressV = Clamp;
 };
 
-struct VertOut {
+struct VertexInput {
     float4 pos : POSITION;
+    float2 uv : TEXCOORD0;
+    float3 normal : NORMAL;
+};
+struct ModelOutput {
+    float4 pos : POSITION;
+    float2 uv : TEXCOORD0;
+    float3 normal : NORMAL;
+};
+struct ScreenInput {
+    float4 pos : POSITION;
+    float2 uv : TEXCOORD0;
 };
 
-VertOut VSModel(VertIn v)
-{
-    VertOut o;
-    // The OBJ loader centers and scales the longest model dimension to 2 units.
-    // Bypass every matrix: map normalized XYZ directly to D3D clip space.
-    // D3D clip depth is [0, w], so remap model Z from [-1, 1] to [0.25, 0.75].
-    o.pos = float4(v.pos.x, v.pos.y, v.pos.z * 0.25 + 0.5, 1.0);
+ScreenInput VSDefault(VertexInput v) {
+    ScreenInput o;
+    o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+    o.uv = v.uv;
     return o;
 }
-
-float4 PSModel(VertOut v) : TARGET
-{
-    return float4(1.0, 0.0, 1.0, 1.0);
+ModelOutput VSModel(VertexInput v) {
+    ModelOutput o;
+    float3 p = v.pos.xyz * float3(scale_x, scale_y, scale_z);
+    p.x += width * 0.5;
+    p.y += height * 0.5;
+    o.pos = mul(float4(p, 1.0), ViewProj);
+    o.uv = float2(v.uv.x, 1.0 - v.uv.y);
+    o.normal = v.normal;
+    return o;
 }
-
-technique Draw
-{
-    pass
-    {
+float4 PSModel(ModelOutput v) : TARGET {
+    float light = 0.25 + 0.75 * saturate(dot(normalize(v.normal), normalize(float3(-0.4, 0.7, -0.6))));
+    return float4(float3(0.72, 0.78, 0.88) * light, 1.0);
+}
+float4 PassThrough(ScreenInput v) : TARGET {
+    return target_tex.Sample(textureSampler, v.uv);
+}
+technique Custom1 {
+    pass {
         vertex_shader = VSModel(v);
         pixel_shader = PSModel(v);
     }
-};
+}
+technique Draw {
+    pass {
+        vertex_shader = VSDefault(v);
+        pixel_shader = PassThrough(v);
+    }
+}
