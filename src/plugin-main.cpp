@@ -221,8 +221,8 @@ void add_model_settings_undo(ModelSource *data, obs_data_t *before, obs_data_t *
 
     const bool repeatable = changed_count == 1;
     const std::string action_name = repeatable
-        ? std::string("3D Model Source: ") + changed_key
-        : "3D Model Source: Settings";
+        ? std::string("3D Model Source [") + uuid + "]: " + changed_key
+        : std::string("3D Model Source [") + uuid + "]: Settings";
     const std::string undo_payload = uuid + "\\n" + before_json;
     const std::string redo_payload = uuid + "\\n" + after_json;
     add_action(action_name.c_str(), undo_model_settings, redo_model_settings,
@@ -589,10 +589,6 @@ void source_destroy(void *opaque)
 void source_update(void *opaque, obs_data_t *settings)
 {
     auto *data = static_cast<ModelSource *>(opaque);
-    obs_data_t *new_snapshot = obs_data_create();
-    obs_data_apply(new_snapshot, settings);
-    if (data->undo_snapshot && !applying_undo_redo)
-        add_model_settings_undo(data, data->undo_snapshot, new_snapshot);
     const char *path = obs_data_get_string(settings, "obj_path");
     std::string new_path = path ? path : "";
 
@@ -607,6 +603,12 @@ void source_update(void *opaque, obs_data_t *settings)
         new_path = data->path;
         obs_data_set_string(settings, "obj_path", data->path.c_str());
     }
+
+    // Snapshot after OBS' Defaults handling has preserved the loaded OBJ path.
+    obs_data_t *new_snapshot = obs_data_create();
+    obs_data_apply(new_snapshot, settings);
+    if (data->undo_snapshot && !applying_undo_redo)
+        add_model_settings_undo(data, data->undo_snapshot, new_snapshot);
 
     const bool path_changed = new_path != data->path;
     data->path = new_path;
