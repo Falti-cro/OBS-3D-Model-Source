@@ -147,7 +147,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         blog(LOG_ERROR, "[3D Model Source] GPU renderer initialization FAILED (target=%s, effect=%s).",
              data->target ? "OK" : "NULL", data->effect ? "OK" : "NULL");
     } else {
-        blog(LOG_INFO, "[3D Model Source] GPU renderer initialized successfully (diagnostic flat-color pass).");
+        blog(LOG_INFO, "[3D Model Source] GPU renderer initialized successfully (clip-space geometry diagnostic).");
         load_model(data);
     }
     obs_leave_graphics();
@@ -242,34 +242,10 @@ void source_render(void *opaque, gs_effect_t *)
     vec4 clear;
     vec4_zero(&clear);
     gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &clear, 1.0f, 0);
-    gs_enable_depth_test(true);
-    gs_depth_function(GS_LESS);
+    // Diagnostic pass: bypass depth, projection, model matrices and lighting.
+    // The vertex shader maps normalized OBJ positions directly into clip space.
+    gs_enable_depth_test(false);
     gs_set_cull_mode(GS_NEITHER);
-    gs_projection_push();
-    // OBS 28.1.2 implements gs_perspective(), but gs_set_3d_mode() is a TODO stub.
-    // Set the projection explicitly for the off-screen render target.
-    const float aspect = static_cast<float>(data->width) /
-                         static_cast<float>(data->height);
-    gs_perspective(45.0f, aspect, 0.1f, 100.0f);
-
-    gs_matrix_push();
-    gs_matrix_identity();
-    gs_matrix_translate3f(data->position[0], data->position[1], -4.0f + data->position[2]);
-    constexpr float deg_to_rad = 0.017453292519943295f;
-    gs_matrix_rotaa4f(1.0f, 0.0f, 0.0f, data->rotation[0] * deg_to_rad);
-    gs_matrix_rotaa4f(0.0f, 1.0f, 0.0f, data->rotation[1] * deg_to_rad);
-    gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, data->rotation[2] * deg_to_rad);
-    gs_matrix_scale3f(data->scale[0], data->scale[1], data->scale[2]);
-
-    // Keep the model transform on OBS' matrix stack. The effect uses the
-    // built-in ViewProj matrix, which OBS builds from this stack and projection.
-    vec3 light;
-    vec3_set(&light, -0.35f, 0.65f, -1.0f);
-    vec3_norm(&light, &light);
-    gs_effect_set_vec3(gs_effect_get_param_by_name(data->effect, "LightDirection"), &light);
-    vec3 color;
-    vec3_set(&color, 0.78f, 0.84f, 0.95f);
-    gs_effect_set_vec3(gs_effect_get_param_by_name(data->effect, "BaseColor"), &color);
 
     gs_load_vertexbuffer(data->vertex_buffer);
     bool drew_geometry = false;
@@ -282,8 +258,6 @@ void source_render(void *opaque, gs_effect_t *)
         data->effect_no_pass_logged = true;
     }
 
-    gs_matrix_pop();
-    gs_projection_pop();
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
