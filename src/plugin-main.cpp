@@ -239,24 +239,19 @@ void source_render(void *opaque, gs_effect_t *)
         return;
     }
 
+    // Stage-0 diagnostic: make the render target itself unmistakably visible.
+    // If this magenta rectangle is not visible in OBS, geometry and the model
+    // shader are not the cause; investigate texture output/compositing instead.
     vec4 clear;
-    vec4_zero(&clear);
+    vec4_set(&clear, 1.0f, 0.0f, 1.0f, 1.0f);
     gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &clear, 1.0f, 0);
-    // Diagnostic pass: bypass depth, projection, model matrices and lighting.
-    // The vertex shader maps normalized OBJ positions directly into clip space.
+
+    // Keep geometry drawing disabled during this stage-0 output test.
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_NEITHER);
 
-    gs_load_vertexbuffer(data->vertex_buffer);
-    bool drew_geometry = false;
-    while (gs_effect_loop(data->effect, "Draw")) {
-        gs_draw(GS_TRIS, 0, data->vertex_count);
-        drew_geometry = true;
-    }
-    if (!drew_geometry && !data->effect_no_pass_logged) {
-        blog(LOG_ERROR, "[3D Model Source] Effect technique 'Draw' produced no rendering pass. Check shader technique/pass and OBS graphics state.");
-        data->effect_no_pass_logged = true;
-    }
+    // Deliberately skip gs_draw() here: this test isolates texrender creation,
+    // clearing, texture retrieval and OBS compositing from all OBJ/vertex/shader code.
 
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
