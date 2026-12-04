@@ -14,6 +14,8 @@ uniform float rotation_z;
 uniform float camera_orbit_x;
 uniform float camera_orbit_y;
 uniform float camera_zoom;
+uniform float camera_height;
+uniform float camera_tilt;
 uniform float camera_fov;
 uniform float camera_pan_x;
 uniform float camera_pan_y;
@@ -97,6 +99,12 @@ ModelOutput VSModel(VertexInput v) {
     float coyc = cos(camera_orbit_y);
     p = float3(p.x * coyc + p.z * coy, p.y, -p.x * coy + p.z * coyc);
 
+    // Camera pitch rotates the camera-space view around its X axis.
+    float st = sin(camera_tilt);
+    float ct = cos(camera_tilt);
+    p = float3(p.x, p.y * ct - p.z * st, p.y * st + p.z * ct);
+    p.y -= camera_height;
+
     // Apply object zoom, then project from a camera placed on the negative Z axis.
     // FOV is expressed in degrees. The focal length is measured in render-target pixels.
     p *= camera_zoom;
@@ -121,6 +129,7 @@ ModelOutput VSModel(VertexInput v) {
     n = float3(n.x * cz - n.y * sz, n.x * sz + n.y * cz, n.z);
     n = float3(n.x, n.y * coxc - n.z * cox, n.y * cox + n.z * coxc);
     n = float3(n.x * coyc + n.z * coy, n.y, -n.x * coy + n.z * coyc);
+    n = float3(n.x, n.y * ct - n.z * st, n.y * st + n.z * ct);
     o.normal = n;
 
     return o;

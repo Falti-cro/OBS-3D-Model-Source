@@ -42,6 +42,8 @@ struct ModelSource {
     gs_eparam_t *param_camera_orbit_x = nullptr;
     gs_eparam_t *param_camera_orbit_y = nullptr;
     gs_eparam_t *param_camera_zoom = nullptr;
+    gs_eparam_t *param_camera_height = nullptr;
+    gs_eparam_t *param_camera_tilt = nullptr;
     gs_eparam_t *param_camera_fov = nullptr;
     gs_eparam_t *param_camera_pan_x = nullptr;
     gs_eparam_t *param_camera_pan_y = nullptr;
@@ -94,6 +96,8 @@ struct ModelSource {
     float camera_orbit_x = 0.0f;
     float camera_orbit_y = 0.0f;
     float camera_zoom = 1.0f;
+    float camera_height = 0.0f;
+    float camera_tilt = 0.0f;
     float camera_fov = 53.13f;
     float camera_pan_x = 0.0f;
     float camera_pan_y = 0.0f;
@@ -187,7 +191,7 @@ void add_model_settings_undo(ModelSource *data, obs_data_t *before, obs_data_t *
         "scale_x", "scale_y", "scale_z",
         "autorotate_speed_x", "autorotate_speed_y", "autorotate_speed_z",
         "camera_orbit_x", "camera_orbit_y", "camera_zoom", "camera_fov",
-        "camera_pan_x", "camera_pan_y",
+        "camera_pan_x", "camera_pan_y", "camera_height", "camera_tilt",
         "light_x", "light_y", "light_z", "light_intensity",
         "ambient_intensity", "specular_intensity", "environment_intensity"
     };
@@ -217,14 +221,14 @@ void add_model_settings_undo(ModelSource *data, obs_data_t *before, obs_data_t *
         }
     }
 
-    const bool repeatable = changed_count == 1;
-    const std::string action_name = repeatable
+    // Keep every completed setting change as a separate undo step.
+    const std::string action_name = changed_count == 1
         ? std::string("3D Model Source [") + uuid + "]: " + changed_key
         : std::string("3D Model Source [") + uuid + "]: Settings";
     const std::string undo_payload = uuid + "\n" + before_json;
     const std::string redo_payload = uuid + "\n" + after_json;
     add_action(action_name.c_str(), undo_model_settings, redo_model_settings,
-               undo_payload.c_str(), redo_payload.c_str(), repeatable);
+               undo_payload.c_str(), redo_payload.c_str(), false);
 }
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
@@ -457,11 +461,15 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
     data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
     data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
+    data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
+    data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
     data->camera_fov = static_cast<float>(obs_data_get_double(settings, "camera_fov"));
     if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 53.13f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
+    data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
+    data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     data->light_direction[0] = static_cast<float>(obs_data_get_double(settings, "light_x"));
     data->light_direction[1] = static_cast<float>(obs_data_get_double(settings, "light_y"));
     data->light_direction[2] = static_cast<float>(obs_data_get_double(settings, "light_z"));
@@ -524,6 +532,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_camera_orbit_x = gs_effect_get_param_by_name(data->effect, "camera_orbit_x");
         data->param_camera_orbit_y = gs_effect_get_param_by_name(data->effect, "camera_orbit_y");
         data->param_camera_zoom = gs_effect_get_param_by_name(data->effect, "camera_zoom");
+        data->param_camera_height = gs_effect_get_param_by_name(data->effect, "camera_height");
+        data->param_camera_tilt = gs_effect_get_param_by_name(data->effect, "camera_tilt");
         data->param_camera_fov = gs_effect_get_param_by_name(data->effect, "camera_fov");
         data->param_camera_pan_x = gs_effect_get_param_by_name(data->effect, "camera_pan_x");
         data->param_camera_pan_y = gs_effect_get_param_by_name(data->effect, "camera_pan_y");
@@ -551,7 +561,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_position_x || !data->param_position_y || !data->param_position_z ||
             !data->param_rotation_x || !data->param_rotation_y || !data->param_rotation_z ||
             !data->param_camera_orbit_x || !data->param_camera_orbit_y ||
-            !data->param_camera_zoom || !data->param_camera_fov || !data->param_camera_pan_x || !data->param_camera_pan_y ||
+            !data->param_camera_zoom || !data->param_camera_height || !data->param_camera_tilt ||
+            !data->param_camera_fov || !data->param_camera_pan_x || !data->param_camera_pan_y ||
             !data->param_light_x || !data->param_light_y || !data->param_light_z ||
             !data->param_light_intensity || !data->param_ambient_intensity || !data->param_specular_intensity ||
             !data->param_environment_tex || !data->param_environment_intensity || !data->param_use_environment ||
@@ -618,7 +629,7 @@ void source_update(void *opaque, obs_data_t *settings)
     const float old_position[3] = {data->position[0], data->position[1], data->position[2]};
     const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
     const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
-    const float old_camera[6] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_fov, data->camera_pan_x, data->camera_pan_y};
+    const float old_camera[8] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_fov, data->camera_pan_x, data->camera_pan_y, data->camera_height, data->camera_tilt};
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
     data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
     data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
@@ -666,9 +677,9 @@ void source_update(void *opaque, obs_data_t *settings)
             transform_changed = true;
         }
     }
-    const char *camera_names[] = {"Orbit X", "Orbit Y", "Zoom", "Field of View", "Pan X", "Pan Y"};
-    const float new_camera[6] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_fov, data->camera_pan_x, data->camera_pan_y};
-    for (int i = 0; i < 6; ++i) {
+    const char *camera_names[] = {"Orbit X", "Orbit Y", "Zoom", "Field of View", "Pan X", "Pan Y", "Height", "Tilt"};
+    const float new_camera[8] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_fov, data->camera_pan_x, data->camera_pan_y, data->camera_height, data->camera_tilt};
+    for (int i = 0; i < 8; ++i) {
         if (old_camera[i] != new_camera[i]) {
             // blog(LOG_INFO, "[3D Model Source] Camera control changed: %s: %.4f -> %.4f.", camera_names[i], old_camera[i], new_camera[i]);
             transform_changed = true;
@@ -801,6 +812,8 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_camera_orbit_x, data->camera_orbit_x * radians);
     gs_effect_set_float(data->param_camera_orbit_y, data->camera_orbit_y * radians);
     gs_effect_set_float(data->param_camera_zoom, data->camera_zoom);
+    gs_effect_set_float(data->param_camera_height, data->camera_height);
+    gs_effect_set_float(data->param_camera_tilt, data->camera_tilt * radians);
     gs_effect_set_float(data->param_camera_fov, data->camera_fov);
     gs_effect_set_float(data->param_camera_pan_x, data->camera_pan_x);
     gs_effect_set_float(data->param_camera_pan_y, data->camera_pan_y);
@@ -1010,6 +1023,8 @@ obs_properties_t *source_properties(void *)
     // Camera section: orbit controls intentionally deferred; keep only zoom and pan.
     obs_properties_t *camera = obs_properties_create();
     obs_properties_add_float_slider(camera, "camera_zoom", "Zoom", 0.10, 5.0, 0.01);
+    obs_properties_add_float_slider(camera, "camera_height", "Camera Height", -500.0, 500.0, 1.0);
+    obs_properties_add_float_slider(camera, "camera_tilt", "Camera Tilt (degrees)", -90.0, 90.0, 0.5);
     obs_properties_add_float_slider(camera, "camera_fov", "Perspective Field of View", 20.0, 100.0, 0.1);
     obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
     obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
@@ -1040,6 +1055,8 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "camera_orbit_x", 0.0);
     obs_data_set_default_double(settings, "camera_orbit_y", 0.0);
     obs_data_set_default_double(settings, "camera_zoom", 1.0);
+    obs_data_set_default_double(settings, "camera_height", 0.0);
+    obs_data_set_default_double(settings, "camera_tilt", 0.0);
     obs_data_set_default_double(settings, "camera_fov", 53.13);
     obs_data_set_default_double(settings, "camera_pan_x", 0.0);
     obs_data_set_default_double(settings, "camera_pan_y", 0.0);
