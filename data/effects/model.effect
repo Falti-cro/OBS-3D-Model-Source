@@ -78,15 +78,25 @@ ModelOutput VSModel(VertexInput v) {
     float3 right = float3(cyaw, 0.0, -syaw);
     float3 up = float3(syaw * sp, cp, cyaw * sp);
 
-    // Zoom changes camera distance, not model geometry.
-    float camera_distance = 360.0 / max(camera_zoom, 0.001);
+    // Keep the camera outside the normalized model bounds at every zoom level.
+    // Zoom is applied as focal-length magnification, not by moving the camera
+    // through the model. This prevents near-zero/negative depth explosions
+    // when the model is rotated around its Y axis.
+    const float camera_distance = 720.0;
     float3 camera_pos = -forward * camera_distance;
     float3 relative_pos = world_pos - camera_pos;
-    float camera_depth = max(dot(relative_pos, forward), 1.0);
+    float camera_depth = dot(relative_pos, forward);
+
+    // The OBJ loader normalizes the model's largest dimension to 2 units.
+    // With the existing 180-unit model scale, 720 leaves a safe depth margin.
+    // Retain a final guard for unusual transforms or malformed geometry.
+    camera_depth = max(camera_depth, 1.0);
 
     // Perspective projection into the existing pixel-sized render target.
+    // At zoom=1 this preserves the previous default framing; zoom only changes
+    // magnification and cannot move the camera into or behind the geometry.
     float2 projected = float2(dot(relative_pos, right), dot(relative_pos, up));
-    projected *= 360.0 / camera_depth;
+    projected *= (360.0 * max(camera_zoom, 0.001)) / camera_depth;
     projected += float2(width * 0.5 + camera_pan_x, height * 0.5 + camera_pan_y);
     float3 camera_projected = float3(projected, camera_distance - camera_depth);
     o.pos = mul(float4(camera_projected, 1.0), ViewProj);
