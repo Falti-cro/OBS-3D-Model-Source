@@ -366,6 +366,11 @@ void source_render(void *opaque, gs_effect_t *)
         }
     }
 
+    // The model pass uses back-face culling. The screen-space sprite has its
+    // own winding and must not inherit that state, or the whole quad can be
+    // culled on backends whose projection flips the screen-space orientation.
+    gs_set_cull_mode(GS_NONE);
+
     // Match the Lua source's own Draw pass; no OBS default-effect wrapper.
     gs_effect_set_texture(data->param_target_tex, texture);
     bool output_pass = false;
@@ -382,6 +387,9 @@ void source_render(void *opaque, gs_effect_t *)
         blog(LOG_ERROR, "[3D Model Source] Effect technique 'Draw' executed no pass.");
         data->effect_no_pass_logged = true;
     }
+
+    // Restore the culling mode used by the model pass.
+    gs_set_cull_mode(GS_BACK);
 }
 obs_properties_t *source_properties(void *)
 {
