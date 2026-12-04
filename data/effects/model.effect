@@ -92,11 +92,13 @@ ModelOutput VSModel(VertexInput v) {
     // Retain a final guard for unusual transforms or malformed geometry.
     camera_depth = max(camera_depth, 1.0);
 
-    // Perspective projection into the existing pixel-sized render target.
-    // At zoom=1 this preserves the previous default framing; zoom only changes
-    // magnification and cannot move the camera into or behind the geometry.
+    // Orthographic projection: depth affects visibility, but never X/Y size.
+    // This keeps the model's proportions constant while orbiting the camera;
+    // near parts no longer grow relative to far parts.
+    // 0.5 preserves the previous framing at the reference camera distance
+    // (720 units, where the old perspective factor was 360 / 720).
     float2 projected = float2(dot(relative_pos, right), dot(relative_pos, up));
-    projected *= (360.0 * max(camera_zoom, 0.001)) / camera_depth;
+    projected *= 0.5 * max(camera_zoom, 0.001);
     projected += float2(width * 0.5 + camera_pan_x, height * 0.5 + camera_pan_y);
     float3 camera_projected = float3(projected, camera_distance - camera_depth);
     o.pos = mul(float4(camera_projected, 1.0), ViewProj);
