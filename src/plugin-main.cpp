@@ -27,6 +27,7 @@ struct ModelSource {
     gs_eparam_t *param_scale_z = nullptr;
     gs_vertbuffer_t *vertex_buffer = nullptr;
     gs_texrender_t *target = nullptr;
+    gs_stagesurf_t *readback = nullptr;
     uint32_t width = 1280;
     uint32_t height = 720;
     uint32_t vertex_count = 0;
@@ -38,6 +39,7 @@ struct ModelSource {
     bool render_blocked_logged = false;
     bool texrender_failure_logged = false;
     bool effect_no_pass_logged = false;
+    bool target_readback_logged = false;
 };
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
@@ -52,6 +54,10 @@ void release_gpu(ModelSource *data)
     if (data->target) {
         gs_texrender_destroy(data->target);
         data->target = nullptr;
+    }
+    if (data->readback) {
+        gs_stagesurface_destroy(data->readback);
+        data->readback = nullptr;
     }
     if (data->effect) {
         gs_effect_destroy(data->effect);
@@ -300,6 +306,65 @@ void source_render(void *opaque, gs_effect_t *)
 
     gs_texture_t *texture = gs_texrender_get_texture(data->target);
     if (!texture) return;
+
+    // One-shot GPU readback: establish whether Custom1 wrote visible pixels
+    // into the render target before the final Draw pass samples it.
+    if (!data->target_readback_logged) {
+        if (!data->readback ||
+            gs_stagesurface_get_width(data->readback) != data->width ||
+            gs_stagesurface_get_height(data->readback) != data->height) {
+            if (data->readback)
+                gs_stagesurface_destroy(data->readback);
+            data->readback = gs_stagesurface_create(data->width, data->height, GS_RGBA);
+        }
+
+        if (!data->readback) {
+            blog(LOG_ERROR, "[3D Model Source] GPU readback surface creation FAILED (%ux%u).",
+                 data->width, data->height);
+            data->target_readback_logged = true;
+        } else {
+            gs_stage_texture(data->readback, texture);
+            uint8_t *pixels = nullptr;
+            uint32_t linesize = 0;
+            if (!gs_stagesurface_map(data->readback, &pixels, &linesize)) {
+                blog(LOG_ERROR, "[3D Model Source] GPU render-target readback MAP FAILED.");
+                data->target_readback_logged = true;
+            } else {
+                uint64_t nonzero_alpha = 0;
+                uint64_t nonzero_rgb = 0;
+                uint32_t min_x = data->width, min_y = data->height;
+                uint32_t max_x = 0, max_y = 0;
+                for (uint32_t y = 0; y < data->height; ++y) {
+                    const uint8_t *row = pixels + static_cast<size_t>(y) * linesize;
+                    for (uint32_t x = 0; x < data->width; ++x) {
+                        const uint8_t *px = row + static_cast<size_t>(x) * 4;
+                        if (px[0] || px[1] || px[2]) ++nonzero_rgb;
+                        if (px[3]) {
+                            ++nonzero_alpha;
+                            min_x = std::min(min_x, x);
+                            min_y = std::min(min_y, y);
+                            max_x = std::max(max_x, x);
+                            max_y = std::max(max_y, y);
+                        }
+                    }
+                }
+                gs_stagesurface_unmap(data->readback);
+                if (nonzero_alpha) {
+                    blog(LOG_INFO,
+                         "[3D Model Source] GPU render-target readback: alpha_pixels=%llu rgb_pixels=%llu bounds=(%u,%u)-(%u,%u) size=%ux%u pitch=%u.",
+                         static_cast<unsigned long long>(nonzero_alpha),
+                         static_cast<unsigned long long>(nonzero_rgb),
+                         min_x, min_y, max_x, max_y, data->width, data->height, linesize);
+                } else {
+                    blog(LOG_WARNING,
+                         "[3D Model Source] GPU render-target readback: ZERO alpha pixels; rgb_pixels=%llu size=%ux%u pitch=%u.",
+                         static_cast<unsigned long long>(nonzero_rgb),
+                         data->width, data->height, linesize);
+                }
+                data->target_readback_logged = true;
+            }
+        }
+    }
 
     // Match the Lua source's own Draw pass; no OBS default-effect wrapper.
     gs_effect_set_texture(data->param_target_tex, texture);
