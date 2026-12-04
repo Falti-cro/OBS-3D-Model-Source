@@ -14,6 +14,7 @@ uniform float rotation_z;
 uniform float camera_orbit_x;
 uniform float camera_orbit_y;
 uniform float camera_zoom;
+uniform float camera_fov;
 uniform float camera_pan_x;
 uniform float camera_pan_y;
 uniform float light_x;
@@ -96,13 +97,19 @@ ModelOutput VSModel(VertexInput v) {
     float coyc = cos(camera_orbit_y);
     p = float3(p.x * coyc + p.z * coy, p.y, -p.x * coy + p.z * coyc);
 
-    // Zoom changes the camera distance around the model origin; pan is in pixels.
+    // Apply object zoom, then project from a camera placed on the negative Z axis.
+    // FOV is expressed in degrees. The focal length is measured in render-target pixels.
     p *= camera_zoom;
-
-    // Position is measured in output pixels; X grows right, Y grows up.
-    p.x += width * 0.5 + position_x + camera_pan_x;
-    p.y += height * 0.5 + position_y + camera_pan_y;
     p.z += position_z;
+    float halfFovRadians = camera_fov * 0.00872664625997;
+    float focalLength = (height * 0.5) / max(tan(halfFovRadians), 0.0001);
+    float viewDepth = max(focalLength - p.z, focalLength * 0.1);
+    float perspective = focalLength / viewDepth;
+
+    // Convert the perspective-projected point back to the existing pixel-space
+    // canvas. Position and pan remain pixel-based; the render target stays 1920x1080.
+    p.x = width * 0.5 + position_x + camera_pan_x + p.x * perspective;
+    p.y = height * 0.5 + position_y + camera_pan_y + p.y * perspective;
 
     o.pos = mul(float4(p, 1.0), ViewProj);
     o.uv = float2(v.uv.x, 1.0 - v.uv.y);
