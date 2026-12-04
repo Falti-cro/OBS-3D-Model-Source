@@ -27,7 +27,7 @@ struct ScreenInput {
     float2 uv : TEXCOORD0;
 };
 
-ScreenInput VSDefault(VertexInput v) {
+ScreenInput VSDefault(ScreenInput v) {
     ScreenInput o;
     o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
     o.uv = v.uv;
