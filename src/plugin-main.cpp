@@ -160,7 +160,6 @@ std::string serialize_settings(obs_data_t *settings)
 {
     const char *json = obs_data_get_json(settings);
     return json ? json : "{}";
-    return result;
 }
 
 void add_model_settings_undo(ModelSource *data, obs_data_t *before, obs_data_t *after)
