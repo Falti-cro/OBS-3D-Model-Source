@@ -20,7 +20,17 @@ jobs:
       - name: Checkout plugin
         uses: actions/checkout@v4
 
+      # Cache the complete OBS 28.1.2 source checkout, including its
+      # pinned recursive submodules. The key is stable for this immutable tag.
+      - name: Restore OBS source checkout cache
+        id: obs-source-cache
+        uses: actions/cache@v4
+        with:
+          path: obs-sdk
+          key: obs28-source-28.1.2-windows-2022-v1
+
       - name: Checkout OBS Studio 28.1.2
+        if: steps.obs-source-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: obsproject/obs-studio
