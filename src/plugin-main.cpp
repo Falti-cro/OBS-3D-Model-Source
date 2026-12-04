@@ -134,7 +134,7 @@ void apply_undo_redo_settings(const char *payload)
 {
     if (!payload)
         return;
-    const char *separator = std::strchr(payload, '\\n');
+    const char *separator = std::strchr(payload, '\n');
     if (!separator)
         return;
 
@@ -223,8 +223,8 @@ void add_model_settings_undo(ModelSource *data, obs_data_t *before, obs_data_t *
     const std::string action_name = repeatable
         ? std::string("3D Model Source [") + uuid + "]: " + changed_key
         : std::string("3D Model Source [") + uuid + "]: Settings";
-    const std::string undo_payload = uuid + "\\n" + before_json;
-    const std::string redo_payload = uuid + "\\n" + after_json;
+    const std::string undo_payload = uuid + "\n" + before_json;
+    const std::string redo_payload = uuid + "\n" + after_json;
     add_action(action_name.c_str(), undo_model_settings, redo_model_settings,
                undo_payload.c_str(), redo_payload.c_str(), repeatable);
 }
