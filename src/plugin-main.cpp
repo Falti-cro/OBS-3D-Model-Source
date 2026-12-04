@@ -267,28 +267,32 @@ bool plugin_properties_window_is_active()
     return false;
 }
 
-LRESULT CALLBACK plugin_keyboard_hook(int code, WPARAM key, LPARAM flags)
+LRESULT CALLBACK plugin_keyboard_hook(int code, WPARAM message, LPARAM parameter)
 {
-    if (code == HC_ACTION && !(flags & (1LL << 30)) && plugin_properties_window_is_active() &&
-        (GetKeyState(VK_CONTROL) & 0x8000)) {
-        const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        if (key == 'Z') {
-            perform_history_step(shift);
+    if (code == HC_ACTION && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) &&
+        plugin_properties_window_is_active() &&
+        (GetAsyncKeyState(VK_CONTROL) & 0x8000)) {
+        const auto *key = reinterpret_cast<const KBDLLHOOKSTRUCT *>(parameter);
+        if (key && key->vkCode == 'Z') {
+            perform_history_step((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
             return 1;
         }
-        if (key == 'Y') {
+        if (key && key->vkCode == 'Y') {
             perform_history_step(true);
             return 1;
         }
     }
-    return CallNextHookEx(keyboard_hook, code, key, flags);
+    return CallNextHookEx(keyboard_hook, code, message, parameter);
 }
 
 void install_plugin_keyboard_hook()
 {
     if (keyboard_hook) return;
-    keyboard_hook_thread = GetCurrentThreadId();
-    keyboard_hook = SetWindowsHookExW(WH_KEYBOARD, plugin_keyboard_hook, nullptr, keyboard_hook_thread);
+    // A thread-specific WH_KEYBOARD hook misses keystrokes when OBS opens
+    // the properties dialog on a different UI thread. Use a low-level hook
+    // and keep interception strictly gated by the active plugin properties window.
+    keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, plugin_keyboard_hook,
+                                      GetModuleHandleW(nullptr), 0);
     if (!keyboard_hook)
         blog(LOG_WARNING, "[3D Model Source] Could not install focus-scoped Undo/Redo keyboard hook (error=%lu).",
              GetLastError());
@@ -525,9 +529,9 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
     data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
     data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
+    if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
     data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
-    if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
     data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     data->camera_fov = static_cast<float>(obs_data_get_double(settings, "camera_fov"));
