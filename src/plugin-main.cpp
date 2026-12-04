@@ -4,6 +4,8 @@
 #include <graphics/matrix4.h>
 #include <util/bmem.h>
 
+#include <windows.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -109,7 +111,123 @@ struct ModelSource {
     bool caller_state_logged = false;
     gs_rect last_caller_viewport{};
     matrix4 last_caller_matrix{};
+    obs_data_t *undo_snapshot = nullptr;
 };
+
+using undo_redo_cb = void (*)(const char *);
+using add_undo_redo_action_fn = void (*)(const char *, undo_redo_cb, undo_redo_cb,
+                                         const char *, const char *, bool);
+thread_local bool applying_undo_redo = false;
+
+add_undo_redo_action_fn get_add_undo_redo_action()
+{
+    // This frontend API was added in OBS 29.1. Resolve it dynamically so the
+    // plugin can still be built against the OBS 28 CI SDK.
+    HMODULE frontend = GetModuleHandleW(L"obs-frontend-api.dll");
+    if (!frontend)
+        return nullptr;
+    return reinterpret_cast<add_undo_redo_action_fn>(
+        GetProcAddress(frontend, "obs_frontend_add_undo_redo_action"));
+}
+
+void apply_undo_redo_settings(const char *payload)
+{
+    if (!payload)
+        return;
+    const char *separator = std::strchr(payload, '\\n');
+    if (!separator)
+        return;
+
+    const std::string uuid(payload, static_cast<size_t>(separator - payload));
+    obs_source_t *source = obs_get_source_by_uuid(uuid.c_str());
+    if (!source)
+        return;
+
+    obs_data_t *settings = obs_data_create_from_json(separator + 1);
+    if (settings) {
+        applying_undo_redo = true;
+        obs_source_update(source, settings);
+        applying_undo_redo = false;
+        obs_data_release(settings);
+    }
+    obs_source_release(source);
+}
+
+void undo_model_settings(const char *payload) { apply_undo_redo_settings(payload); }
+void redo_model_settings(const char *payload) { apply_undo_redo_settings(payload); }
+
+std::string serialize_settings(obs_data_t *settings)
+{
+    char *json = obs_data_get_json(settings);
+    std::string result = json ? json : "{}";
+    bfree(json);
+    return result;
+}
+
+void add_model_settings_undo(ModelSource *data, obs_data_t *before, obs_data_t *after)
+{
+    if (!data || !data->source || !before || !after || applying_undo_redo)
+        return;
+
+    const auto add_action = get_add_undo_redo_action();
+    if (!add_action)
+        return;
+
+    const char *uuid_value = obs_source_get_uuid(data->source);
+    if (!uuid_value || !*uuid_value)
+        return;
+    const std::string uuid(uuid_value);
+
+    const std::string before_json = serialize_settings(before);
+    const std::string after_json = serialize_settings(after);
+    if (before_json == after_json)
+        return;
+
+    const char *numeric_keys[] = {
+        "position_x", "position_y", "position_z",
+        "rotation_x", "rotation_y", "rotation_z",
+        "scale_x", "scale_y", "scale_z",
+        "autorotate_speed_x", "autorotate_speed_y", "autorotate_speed_z",
+        "camera_orbit_x", "camera_orbit_y", "camera_zoom", "camera_fov",
+        "camera_pan_x", "camera_pan_y",
+        "light_x", "light_y", "light_z", "light_intensity",
+        "ambient_intensity", "specular_intensity", "environment_intensity"
+    };
+    const char *boolean_keys[] = {"autorotate_x", "autorotate_y", "autorotate_z"};
+    const char *string_keys[] = {"obj_path", "environment_path"};
+
+    std::string changed_key;
+    unsigned changed_count = 0;
+    for (const char *key : numeric_keys) {
+        if (obs_data_get_double(before, key) != obs_data_get_double(after, key)) {
+            changed_key = key;
+            ++changed_count;
+        }
+    }
+    for (const char *key : boolean_keys) {
+        if (obs_data_get_bool(before, key) != obs_data_get_bool(after, key)) {
+            changed_key = key;
+            ++changed_count;
+        }
+    }
+    for (const char *key : string_keys) {
+        const char *old_value = obs_data_get_string(before, key);
+        const char *new_value = obs_data_get_string(after, key);
+        if (std::strcmp(old_value ? old_value : "", new_value ? new_value : "") != 0) {
+            changed_key = key;
+            ++changed_count;
+        }
+    }
+
+    const bool repeatable = changed_count == 1;
+    const std::string action_name = repeatable
+        ? std::string("3D Model Source: ") + changed_key
+        : "3D Model Source: Settings";
+    const std::string undo_payload = uuid + "\\n" + before_json;
+    const std::string redo_payload = uuid + "\\n" + after_json;
+    add_action(action_name.c_str(), undo_model_settings, redo_model_settings,
+               undo_payload.c_str(), redo_payload.c_str(), repeatable);
+}
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
 
@@ -450,6 +568,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         }
     }
     obs_leave_graphics();
+    data->undo_snapshot = obs_data_create();
+    obs_data_apply(data->undo_snapshot, settings);
     return data;
 }
 
@@ -461,12 +581,18 @@ void source_destroy(void *opaque)
     release_gpu(data);
     blog(LOG_INFO, "[3D Model Source] Destroying source (OBJ='%s').", data->path.c_str());
     obs_leave_graphics();
+    if (data->undo_snapshot)
+        obs_data_release(data->undo_snapshot);
     delete data;
 }
 
 void source_update(void *opaque, obs_data_t *settings)
 {
     auto *data = static_cast<ModelSource *>(opaque);
+    obs_data_t *new_snapshot = obs_data_create();
+    obs_data_apply(new_snapshot, settings);
+    if (data->undo_snapshot && !applying_undo_redo)
+        add_model_settings_undo(data, data->undo_snapshot, new_snapshot);
     const char *path = obs_data_get_string(settings, "obj_path");
     std::string new_path = path ? path : "";
 
@@ -576,6 +702,10 @@ void source_update(void *opaque, obs_data_t *settings)
         load_model(data);
         obs_leave_graphics();
     }
+
+    if (data->undo_snapshot)
+        obs_data_release(data->undo_snapshot);
+    data->undo_snapshot = new_snapshot;
 }
 
 uint32_t source_width(void *opaque) { return static_cast<ModelSource *>(opaque)->width; }
