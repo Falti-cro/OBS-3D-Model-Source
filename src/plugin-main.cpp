@@ -74,7 +74,7 @@ struct ModelSource {
     float rotation[3] = {0.0f, 0.0f, 0.0f};
     float scale[3] = {1.0f, 1.0f, 1.0f};
     std::atomic<bool> autorotate_enabled[3] = {false, false, false};
-    float autorotate_speed[3] = {10.0f, 10.0f, 10.0f};
+    float autorotate_speed[3] = {1.0f, 1.0f, 1.0f};
     std::chrono::steady_clock::time_point last_render_time{};
     bool has_last_render_time = false;
     struct HotkeyContext { ModelSource *source; int axis; };
@@ -534,7 +534,7 @@ void source_render(void *opaque, gs_effect_t *)
         elapsed = std::clamp(elapsed, 0.0, 0.25);
         for (int i = 0; i < 3; ++i) {
             if (data->autorotate_enabled[i].load()) {
-                data->rotation[i] += data->autorotate_speed[i] * static_cast<float>(elapsed / 60.0);
+                data->rotation[i] += data->autorotate_speed[i] * 360.0f * static_cast<float>(elapsed / 60.0);
                 data->rotation[i] = std::fmod(data->rotation[i], 360.0f);
                 if (data->rotation[i] < 0.0f) data->rotation[i] += 360.0f;
             }
@@ -727,8 +727,8 @@ obs_properties_t *source_properties(void *)
         obs_properties_add_float_slider(object, rot[i], label.c_str(), 0.0, 359.0, 1.0);
         const std::string auto_label = std::string("Autorotate ") + axes[i];
         obs_properties_add_bool(object, autorotate_enabled[i], auto_label.c_str());
-        const std::string speed_label = std::string("Rotation ") + axes[i] + " (degrees/minute)";
-        obs_properties_add_float(object, autorotate_speed[i], speed_label.c_str(), -3600.0, 3600.0, 1.0);
+        const std::string speed_label = std::string("Rotation ") + axes[i] + " (RPM)";
+        obs_properties_add_float(object, autorotate_speed[i], speed_label.c_str(), -60.0, 60.0, 0.1);
     }
     for (int i = 0; i < 3; ++i) {
         const std::string label = std::string("Scale ") + axes[i];
@@ -773,9 +773,9 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_bool(settings, "autorotate_x", false);
     obs_data_set_default_bool(settings, "autorotate_y", false);
     obs_data_set_default_bool(settings, "autorotate_z", false);
-    obs_data_set_default_double(settings, "autorotate_speed_x", 10.0);
-    obs_data_set_default_double(settings, "autorotate_speed_y", 10.0);
-    obs_data_set_default_double(settings, "autorotate_speed_z", 10.0);
+    obs_data_set_default_double(settings, "autorotate_speed_x", 1.0);
+    obs_data_set_default_double(settings, "autorotate_speed_y", 1.0);
+    obs_data_set_default_double(settings, "autorotate_speed_z", 1.0);
     obs_data_set_default_double(settings, "scale_x", 1.0);
     obs_data_set_default_double(settings, "scale_y", 1.0);
     obs_data_set_default_double(settings, "scale_z", 1.0);
