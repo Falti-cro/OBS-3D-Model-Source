@@ -88,7 +88,7 @@ ModelOutput VSModel(VertexInput v) {
     float2 projected = float2(dot(relative_pos, right), dot(relative_pos, up));
     projected *= 360.0 / camera_depth;
     projected += float2(width * 0.5 + camera_pan_x, height * 0.5 + camera_pan_y);
-    float3 camera_projected = float3(projected, camera_depth - camera_distance);
+    float3 camera_projected = float3(projected, camera_distance - camera_depth);
     o.pos = mul(float4(camera_projected, 1.0), ViewProj);
     o.uv = float2(v.uv.x, 1.0 - v.uv.y);
 
