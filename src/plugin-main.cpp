@@ -1,7 +1,6 @@
 #include <obs-module.h>
 #include <obs.h>
 #include <graphics/graphics.h>
-#include <graphics/matrix4.h>
 #include <util/bmem.h>
 
 #include <algorithm>
@@ -148,7 +147,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         blog(LOG_ERROR, "[3D Model Source] GPU renderer initialization FAILED (target=%s, effect=%s).",
              data->target ? "OK" : "NULL", data->effect ? "OK" : "NULL");
     } else {
-        blog(LOG_INFO, "[3D Model Source] GPU renderer initialized successfully.");
+        blog(LOG_INFO, "[3D Model Source] GPU renderer initialized successfully (diagnostic flat-color pass).");
         load_model(data);
     }
     obs_leave_graphics();
@@ -262,15 +261,8 @@ void source_render(void *opaque, gs_effect_t *)
     gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, data->rotation[2] * deg_to_rad);
     gs_matrix_scale3f(data->scale[0], data->scale[1], data->scale[2]);
 
-    matrix4 world;
-    gs_matrix_get(&world);
-    gs_effect_set_matrix4(gs_effect_get_world_matrix(data->effect), &world);
-
-    // In OBS, ViewProj is generated from the current graphics matrix stack.
-    // Keep that stack at identity while drawing because World is supplied
-    // separately above; otherwise the model transform is applied twice.
-    gs_matrix_identity();
-
+    // Keep the model transform on OBS' matrix stack. The effect uses the
+    // built-in ViewProj matrix, which OBS builds from this stack and projection.
     vec3 light;
     vec3_set(&light, -0.35f, 0.65f, -1.0f);
     vec3_norm(&light, &light);
