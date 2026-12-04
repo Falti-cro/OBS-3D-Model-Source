@@ -587,6 +587,11 @@ void source_render(void *opaque, gs_effect_t *)
     if (!data || !data->target || !data->effect || data->render_materials.empty() || !data->vertex_count)
         return;
 
+    // OBS may render this source into an intermediate texture when scene-item
+    // cropping is active. Preserve the caller's rasterizer state so the
+    // subsequent OBS blit is not affected by this source's model/sprite passes.
+    const gs_cull_mode caller_cull_mode = gs_get_cull_mode();
+
     const auto now = std::chrono::steady_clock::now();
     if (data->has_last_render_time) {
         double elapsed = std::chrono::duration<double>(now - data->last_render_time).count();
@@ -725,7 +730,10 @@ void source_render(void *opaque, gs_effect_t *)
     }
 
     gs_texture_t *texture = gs_texrender_get_texture(data->target);
-    if (!texture) return;
+    if (!texture) {
+        gs_set_cull_mode(caller_cull_mode);
+        return;
+    }
 
     if (!data->coordinate_diagnostics_logged) {
         blog(LOG_INFO, "[3D Model Source][COORD] Final Draw input: texture=%ux%u, sprite region=(0,0 %ux%u), UV expected=(0,0)-(1,1), shader width/height=(%.0f,%.0f).", gs_texture_get_width(texture), gs_texture_get_height(texture), data->width, data->height, static_cast<double>(data->width), static_cast<double>(data->height));
@@ -817,8 +825,10 @@ void source_render(void *opaque, gs_effect_t *)
         data->effect_no_pass_logged = true;
     }
 
-    // Restore the culling mode used by the model pass.
-    gs_set_cull_mode(GS_BACK);
+    // Restore the exact state OBS had before calling this source. In
+    // particular, do not force GS_BACK here: OBS may still need to draw its
+    // own cropped intermediate-texture quad after this callback returns.
+    gs_set_cull_mode(caller_cull_mode);
 }
 obs_properties_t *source_properties(void *)
 {
