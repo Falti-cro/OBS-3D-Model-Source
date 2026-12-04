@@ -22,6 +22,9 @@ uniform float light_z;
 uniform float light_intensity;
 uniform float ambient_intensity;
 uniform float specular_intensity;
+uniform texture2d environment_tex;
+uniform float environment_intensity;
+uniform float use_environment;
 uniform texture2d diffuse_tex;
 uniform texture2d metallic_tex;
 uniform texture2d roughness_tex;
@@ -36,6 +39,11 @@ uniform float use_roughness_map;
 sampler_state textureSampler {
     Filter = Linear;
     AddressU = Clamp;
+    AddressV = Clamp;
+};
+sampler_state environmentSampler {
+    Filter = Linear;
+    AddressU = Wrap;
     AddressV = Clamp;
 };
 
@@ -124,6 +132,27 @@ float3 FresnelSchlick(float cosTheta, float3 F0)
 {
     return F0 + (1.0 - F0) * pow(1.0 - saturate(cosTheta), 5.0);
 }
+float2 EnvironmentUV(float3 direction)
+{
+    const float invTwoPi = 0.15915494309;
+    const float invPi = 0.31830988618;
+    direction = normalize(direction);
+    return float2(atan2(direction.z, direction.x) * invTwoPi + 0.5,
+                  acos(clamp(direction.y, -1.0, 1.0)) * invPi);
+}
+
+float3 SampleEnvironment(float3 reflectionDirection, float roughnessValue)
+{
+    float2 uv = EnvironmentUV(reflectionDirection);
+    float2 radius = float2(roughnessValue * 0.035, roughnessValue * 0.018);
+    float3 center = environment_tex.Sample(environmentSampler, uv).rgb;
+    float3 north = environment_tex.Sample(environmentSampler, uv + float2(0.0, -radius.y)).rgb;
+    float3 south = environment_tex.Sample(environmentSampler, uv + float2(0.0,  radius.y)).rgb;
+    float3 east  = environment_tex.Sample(environmentSampler, uv + float2( radius.x, 0.0)).rgb;
+    float3 west  = environment_tex.Sample(environmentSampler, uv + float2(-radius.x, 0.0)).rgb;
+    return (center * 4.0 + north + south + east + west) / 8.0;
+}
+
 float4 PSModel(ModelOutput v) : TARGET {
     float4 base_color = diffuse_color;
     if (use_texture > 0.5)
@@ -166,7 +195,14 @@ float4 PSModel(ModelOutput v) : TARGET {
                     NdotL * max(light_intensity, 0.0);
     float3 ambient = base_color.rgb * (max(ambient_intensity, 0.0) * (1.0 - metal)) +
                      F0 * 0.025 * max(ambient_intensity, 0.0);
-    return float4(ambient + direct, base_color.a * opacity);
+    float3 environment = float3(0.0, 0.0, 0.0);
+    if (use_environment > 0.5) {
+        float3 reflectionDirection = reflect(-V, N);
+        float3 environmentRadiance = SampleEnvironment(reflectionDirection, rough);
+        environment = environmentRadiance * F * max(environment_intensity, 0.0) *
+                      max(specular_intensity, 0.0);
+    }
+    return float4(ambient + direct + environment, base_color.a * opacity);
 }
 // Lightweight FXAA-style edge smoothing. This is a single additional
 // pixel-shader pass over the already rendered model texture; it requires no

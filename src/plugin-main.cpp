@@ -19,6 +19,7 @@ namespace {
 struct ModelSource {
     obs_source_t *source = nullptr;
     std::string path;
+    std::string environment_path;
     obj::Mesh mesh;
     std::string error;
     gs_effect_t *effect = nullptr;
@@ -45,6 +46,9 @@ struct ModelSource {
     gs_eparam_t *param_light_intensity = nullptr;
     gs_eparam_t *param_ambient_intensity = nullptr;
     gs_eparam_t *param_specular_intensity = nullptr;
+    gs_eparam_t *param_environment_tex = nullptr;
+    gs_eparam_t *param_environment_intensity = nullptr;
+    gs_eparam_t *param_use_environment = nullptr;
     gs_eparam_t *param_diffuse_tex = nullptr;
     gs_eparam_t *param_diffuse_color = nullptr;
     gs_eparam_t *param_opacity = nullptr;
@@ -65,6 +69,8 @@ struct ModelSource {
     };
     std::vector<RenderMaterial> render_materials;
     gs_texture_t *fallback_texture = nullptr;
+    gs_texture_t *environment_texture = nullptr;
+    float environment_intensity = 1.0f;
     gs_texrender_t *target = nullptr;
     gs_stagesurf_t *readback = nullptr;
     uint32_t width = 1920;
@@ -133,6 +139,7 @@ void release_gpu(ModelSource *data)
     }
     data->render_materials.clear();
     if (data->fallback_texture) { gs_texture_destroy(data->fallback_texture); data->fallback_texture = nullptr; }
+    if (data->environment_texture) { gs_texture_destroy(data->environment_texture); data->environment_texture = nullptr; }
     if (data->target) {
         gs_texrender_destroy(data->target);
         data->target = nullptr;
@@ -268,6 +275,27 @@ bool upload_mesh(ModelSource *data)
          data->render_materials.size(), data->vertex_count);
     return !data->render_materials.empty();
 }
+void load_environment_map(ModelSource *data)
+{
+    if (!data) return;
+    if (data->environment_texture) {
+        gs_texture_destroy(data->environment_texture);
+        data->environment_texture = nullptr;
+    }
+    if (data->environment_path.empty()) {
+        blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] No environment map selected; image-based reflections disabled.");
+        return;
+    }
+    blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] Loading equirectangular image: '%s'.", data->environment_path.c_str());
+    data->environment_texture = gs_texture_create_from_file(data->environment_path.c_str());
+    if (!data->environment_texture) {
+        blog(LOG_ERROR, "[3D Model Source][ENVIRONMENT] FAILED to load '%s'. Use a supported PNG or JPEG image.", data->environment_path.c_str());
+        return;
+    }
+    blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] Loaded '%s' (%ux%u).", data->environment_path.c_str(),
+         gs_texture_get_width(data->environment_texture), gs_texture_get_height(data->environment_texture));
+}
+
 void load_model(ModelSource *data)
 {
     data->mesh = {};
@@ -296,6 +324,9 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->source = source;
     const char *path = obs_data_get_string(settings, "obj_path");
     if (path) data->path = path;
+    const char *environment_path = obs_data_get_string(settings, "environment_path");
+    if (environment_path) data->environment_path = environment_path;
+    data->environment_intensity = static_cast<float>(obs_data_get_double(settings, "environment_intensity"));
     blog(LOG_INFO, "[3D Model Source] Creating source: OBJ='%s', output=%ux%u.",
          data->path.empty() ? "(not set)" : data->path.c_str(), data->width, data->height);
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
@@ -374,6 +405,9 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_light_intensity = gs_effect_get_param_by_name(data->effect, "light_intensity");
         data->param_ambient_intensity = gs_effect_get_param_by_name(data->effect, "ambient_intensity");
         data->param_specular_intensity = gs_effect_get_param_by_name(data->effect, "specular_intensity");
+        data->param_environment_tex = gs_effect_get_param_by_name(data->effect, "environment_tex");
+        data->param_environment_intensity = gs_effect_get_param_by_name(data->effect, "environment_intensity");
+        data->param_use_environment = gs_effect_get_param_by_name(data->effect, "use_environment");
         data->param_diffuse_tex = gs_effect_get_param_by_name(data->effect, "diffuse_tex");
         data->param_diffuse_color = gs_effect_get_param_by_name(data->effect, "diffuse_color");
         data->param_opacity = gs_effect_get_param_by_name(data->effect, "opacity");
@@ -392,12 +426,14 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_camera_zoom || !data->param_camera_pan_x || !data->param_camera_pan_y ||
             !data->param_light_x || !data->param_light_y || !data->param_light_z ||
             !data->param_light_intensity || !data->param_ambient_intensity || !data->param_specular_intensity ||
+            !data->param_environment_tex || !data->param_environment_intensity || !data->param_use_environment ||
             !data->param_diffuse_tex || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture ||
             !data->param_metallic || !data->param_roughness || !data->param_metallic_tex ||
             !data->param_roughness_tex || !data->param_use_metallic_map || !data->param_use_roughness_map) {
             blog(LOG_ERROR, "[3D Model Source] Required model.effect parameters are missing.");
         } else {
-            blog(LOG_INFO, "[3D Model Source] Lua-reference renderer initialized (Custom1 + Draw techniques).");
+            blog(LOG_INFO, "[3D Model Source] Renderer initialized (Custom1 + FXAA Draw techniques).");
+            load_environment_map(data);
             load_model(data);
         }
     }
@@ -436,6 +472,11 @@ void source_update(void *opaque, obs_data_t *settings)
 
     const bool path_changed = new_path != data->path;
     data->path = new_path;
+    const char *environment_setting = obs_data_get_string(settings, "environment_path");
+    const std::string new_environment_path = environment_setting ? environment_setting : "";
+    const bool environment_path_changed = new_environment_path != data->environment_path;
+    data->environment_path = new_environment_path;
+    data->environment_intensity = static_cast<float>(obs_data_get_double(settings, "environment_intensity"));
     const float old_position[3] = {data->position[0], data->position[1], data->position[2]};
     const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
     const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
@@ -499,6 +540,11 @@ void source_update(void *opaque, obs_data_t *settings)
         //      data->position[0], data->position[1], data->position[2],
         //      data->rotation[0], data->rotation[1], data->rotation[2],
         //      data->scale[0], data->scale[1], data->scale[2]);
+    }
+    if (environment_path_changed) {
+        obs_enter_graphics();
+        load_environment_map(data);
+        obs_leave_graphics();
     }
     if (path_changed) {
         blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
@@ -585,6 +631,10 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_light_intensity, data->light_intensity);
     gs_effect_set_float(data->param_ambient_intensity, data->ambient_intensity);
     gs_effect_set_float(data->param_specular_intensity, data->specular_intensity);
+    gs_effect_set_texture(data->param_environment_tex,
+                          data->environment_texture ? data->environment_texture : data->fallback_texture);
+    gs_effect_set_float(data->param_use_environment, data->environment_texture ? 1.0f : 0.0f);
+    gs_effect_set_float(data->param_environment_intensity, data->environment_intensity);
 
     bool model_pass = false;
     for (const auto &material : data->render_materials) {
@@ -717,6 +767,8 @@ obs_properties_t *source_properties(void *)
     // File selection is independent and stays at the very top of the properties.
     obs_properties_add_path(props, "obj_path", "OBJ file", OBS_PATH_FILE,
                             "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
+    obs_properties_add_path(props, "environment_path", "Environment Map (equirectangular)", OBS_PATH_FILE,
+                            "Image files (*.png *.jpg *.jpeg *.bmp);;All files (*.*)", nullptr);
 
     // Object section: transforms are deliberately presented in the requested order.
     obs_properties_t *object = obs_properties_create();
@@ -752,6 +804,7 @@ obs_properties_t *source_properties(void *)
     obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 3.0, 0.01);
     obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 10.0, 0.01);
+    obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Reflection Intensity", 0.0, 5.0, 0.01);
     obs_properties_add_group(props, "lighting_section", "Lighting", OBS_GROUP_NORMAL, lighting);
 
     // Camera section: orbit controls intentionally deferred; keep only zoom and pan.
@@ -794,6 +847,8 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "light_intensity", 1.0);
     obs_data_set_default_double(settings, "ambient_intensity", 0.18);
     obs_data_set_default_double(settings, "specular_intensity", 1.0);
+    obs_data_set_default_string(settings, "environment_path", "");
+    obs_data_set_default_double(settings, "environment_intensity", 1.0);
 }
 }
 
