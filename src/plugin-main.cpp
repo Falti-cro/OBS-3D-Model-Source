@@ -411,6 +411,12 @@ void source_update(void *opaque, obs_data_t *settings)
     if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
+    data->light_direction[0] = static_cast<float>(obs_data_get_double(settings, "light_x"));
+    data->light_direction[1] = static_cast<float>(obs_data_get_double(settings, "light_y"));
+    data->light_direction[2] = static_cast<float>(obs_data_get_double(settings, "light_z"));
+    data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
+    data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
+    data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
