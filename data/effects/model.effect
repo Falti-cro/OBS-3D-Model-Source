@@ -12,9 +12,15 @@ uniform float rotation_x;
 uniform float rotation_y;
 uniform float rotation_z;
 uniform texture2d diffuse_tex;
+uniform texture2d metallic_tex;
+uniform texture2d roughness_tex;
 uniform float4 diffuse_color;
 uniform float opacity;
 uniform float use_texture;
+uniform float metallic;
+uniform float roughness;
+uniform float use_metallic_map;
+uniform float use_roughness_map;
 
 sampler_state textureSampler {
     Filter = Linear;
@@ -79,12 +85,53 @@ ModelOutput VSModel(VertexInput v) {
 
     return o;
 }
+float DistributionGGX(float NdotH, float a)
+{
+    float a2 = a * a;
+    float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    return a2 / max(3.14159265 * d * d, 0.0001);
+}
+float GeometrySchlickGGX(float NdotX, float k)
+{
+    return NdotX / max(NdotX * (1.0 - k) + k, 0.0001);
+}
+float3 FresnelSchlick(float cosTheta, float3 F0)
+{
+    return F0 + (1.0 - F0) * pow(1.0 - saturate(cosTheta), 5.0);
+}
 float4 PSModel(ModelOutput v) : TARGET {
-    float light = 0.25 + 0.75 * saturate(dot(normalize(v.normal), normalize(float3(-0.4, 0.7, -0.6))));
     float4 base_color = diffuse_color;
     if (use_texture > 0.5)
         base_color *= diffuse_tex.Sample(textureSampler, v.uv);
-    return float4(base_color.rgb * light, base_color.a * opacity);
+
+    float metal = saturate(metallic);
+    float rough = clamp(roughness, 0.04, 1.0);
+    if (use_metallic_map > 0.5)
+        metal *= metallic_tex.Sample(textureSampler, v.uv).r;
+    if (use_roughness_map > 0.5)
+        rough *= roughness_tex.Sample(textureSampler, v.uv).r;
+    rough = clamp(rough, 0.04, 1.0);
+
+    float3 N = normalize(v.normal);
+    float3 V = normalize(float3(0.0, 0.0, 1.0));
+    float3 L = normalize(float3(-0.4, 0.7, -0.6));
+    float3 H = normalize(V + L);
+    float NdotL = saturate(dot(N, L));
+    float NdotV = max(saturate(dot(N, V)), 0.001);
+    float NdotH = saturate(dot(N, H));
+    float HdotV = saturate(dot(H, V));
+
+    float3 F0 = lerp(float3(0.04, 0.04, 0.04), base_color.rgb, metal);
+    float3 F = FresnelSchlick(HdotV, F0);
+    float a = rough * rough;
+    float D = DistributionGGX(NdotH, a);
+    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    float G = GeometrySchlickGGX(NdotV, k) * GeometrySchlickGGX(max(NdotL, 0.001), k);
+    float3 specular = (D * G * F) / max(4.0 * NdotV * max(NdotL, 0.001), 0.001);
+    float3 diffuseWeight = (1.0 - F) * (1.0 - metal);
+    float3 direct = (diffuseWeight * base_color.rgb / 3.14159265 + specular) * NdotL;
+    float3 ambient = base_color.rgb * (0.18 * (1.0 - metal)) + F0 * 0.025;
+    return float4(ambient + direct, base_color.a * opacity);
 }
 float4 PassThrough(ScreenInput v) : TARGET {
     return target_tex.Sample(textureSampler, v.uv);
