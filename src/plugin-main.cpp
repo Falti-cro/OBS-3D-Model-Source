@@ -31,7 +31,13 @@ struct ModelSource {
     gs_eparam_t *param_rotation_x = nullptr;
     gs_eparam_t *param_rotation_y = nullptr;
     gs_eparam_t *param_rotation_z = nullptr;
-    gs_vertbuffer_t *vertex_buffer = nullptr;
+    gs_eparam_t *param_diffuse_tex = nullptr;
+    gs_eparam_t *param_diffuse_color = nullptr;
+    gs_eparam_t *param_opacity = nullptr;
+    gs_eparam_t *param_use_texture = nullptr;
+    struct RenderMaterial { obj::Material material; gs_vertbuffer_t *vertex_buffer = nullptr; gs_texture_t *texture = nullptr; uint32_t vertex_count = 0; };
+    std::vector<RenderMaterial> render_materials;
+    gs_texture_t *fallback_texture = nullptr;
     gs_texrender_t *target = nullptr;
     gs_stagesurf_t *readback = nullptr;
     uint32_t width = 1280;
@@ -53,10 +59,12 @@ const char *source_name(void *) { return "3D Model Source (OBJ)"; }
 void release_gpu(ModelSource *data)
 {
     if (!data) return;
-    if (data->vertex_buffer) {
-        gs_vertexbuffer_destroy(data->vertex_buffer);
-        data->vertex_buffer = nullptr;
+    for (auto &material : data->render_materials) {
+        if (material.vertex_buffer) gs_vertexbuffer_destroy(material.vertex_buffer);
+        if (material.texture) gs_texture_destroy(material.texture);
     }
+    data->render_materials.clear();
+    if (data->fallback_texture) { gs_texture_destroy(data->fallback_texture); data->fallback_texture = nullptr; }
     if (data->target) {
         gs_texrender_destroy(data->target);
         data->target = nullptr;
@@ -79,64 +87,81 @@ bool upload_mesh(ModelSource *data)
         return false;
     }
 
-    // Build an explicit OBS vertex layout. gs_render_save() in the previous
-    // port produced a buffer without the NORMAL stream on this runtime.
-    // Allocate all streams ourselves so POSITION, NORMAL, TEXCOORD0 and
-    // TEXCOORD1 are unambiguously present and have identical vertex counts.
-    const size_t count = data->mesh.vertices.size();
-    gs_vb_data *vb = gs_vbdata_create();
-    vb->num = count;
-    vb->points = static_cast<vec3 *>(bzalloc(sizeof(vec3) * count));
-    vb->normals = static_cast<vec3 *>(bzalloc(sizeof(vec3) * count));
-    vb->num_tex = 2;
-    vb->tvarray = static_cast<gs_tvertarray *>(bzalloc(sizeof(gs_tvertarray) * vb->num_tex));
-    vb->tvarray[0].width = 2;
-    vb->tvarray[0].array = bzalloc(sizeof(vec2) * count);
-    vb->tvarray[1].width = 2;
-    vb->tvarray[1].array = bzalloc(sizeof(vec2) * count);
-
-    auto *uv0 = static_cast<vec2 *>(vb->tvarray[0].array);
-    auto *uv1 = static_cast<vec2 *>(vb->tvarray[1].array);
-    for (size_t i = 0; i < count; ++i) {
-        const auto &v = data->mesh.vertices[i];
-        vec3_set(&vb->points[i], v.position[0], v.position[1], v.position[2]);
-        vec3_set(&vb->normals[i], v.normal[0], v.normal[1], v.normal[2]);
-        vec2_set(&uv0[i], v.uv[0], v.uv[1]);
-        vec2_set(&uv1[i], 0.5f, 0.5f);
-    }
-
-    if (data->vertex_buffer) {
-        gs_vertexbuffer_destroy(data->vertex_buffer);
-        data->vertex_buffer = nullptr;
-    }
-    data->vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
-    data->vertex_count = static_cast<uint32_t>(count);
-
-    // Read back OBS' retained CPU-side vertex data. This distinguishes a
-    // missing NORMAL stream in the created vertex buffer from a later D3D11
-    // input-layout/buffer binding problem.
-    const gs_vb_data *stored = data->vertex_buffer
-        ? gs_vertexbuffer_get_data(data->vertex_buffer)
-        : nullptr;
-    blog(LOG_INFO,
-         "[3D Model Source] Vertex-buffer readback: buffer=%p data=%p points=%p normals=%p num=%zu tex=%zu.",
-         static_cast<void *>(data->vertex_buffer),
-         static_cast<const void *>(stored),
-         stored ? static_cast<const void *>(stored->points) : nullptr,
-         stored ? static_cast<const void *>(stored->normals) : nullptr,
-         stored ? stored->num : 0,
-         stored ? stored->num_tex : 0);
-
-    gs_vbdata_destroy(vb);
-
-    if (!data->vertex_buffer) {
-        blog(LOG_ERROR, "[3D Model Source] Explicit GPU vertex-buffer creation FAILED (%u vertices).",
-             data->vertex_count);
+    const uint8_t white_pixel[4] = {255, 255, 255, 255};
+    const uint8_t *white_data[1] = {white_pixel};
+    data->fallback_texture = gs_texture_create(1, 1, GS_RGBA, 1, white_data, 0);
+    if (!data->fallback_texture) {
+        blog(LOG_ERROR, "[3D Model Source] Could not create white fallback texture.");
         return false;
     }
-    blog(LOG_INFO, "[3D Model Source] Explicit GPU vertex buffer created: POSITION=%zu NORMAL=%zu TEXCOORD0=%zu TEXCOORD1=%zu.",
-         count, count, count, count);
-    return true;
+
+    auto find_material = [&](const std::string &name) -> obj::Material {
+        for (const auto &m : data->mesh.materials)
+            if (m.name == name) return m;
+        obj::Material fallback;
+        fallback.name = name.empty() ? "(default)" : name;
+        return fallback;
+    };
+
+    for (const auto &submesh : data->mesh.submeshes) {
+        if (submesh.vertices.empty()) continue;
+        ModelSource::RenderMaterial item;
+        item.material = find_material(submesh.material_name);
+        item.vertex_count = static_cast<uint32_t>(submesh.vertices.size());
+
+        gs_vb_data *vb = gs_vbdata_create();
+        const size_t count = submesh.vertices.size();
+        vb->num = count;
+        vb->points = static_cast<vec3 *>(bzalloc(sizeof(vec3) * count));
+        vb->normals = static_cast<vec3 *>(bzalloc(sizeof(vec3) * count));
+        vb->num_tex = 1;
+        vb->tvarray = static_cast<gs_tvertarray *>(bzalloc(sizeof(gs_tvertarray)));
+        vb->tvarray[0].width = 2;
+        vb->tvarray[0].array = bzalloc(sizeof(vec2) * count);
+        auto *uv = static_cast<vec2 *>(vb->tvarray[0].array);
+        for (size_t i = 0; i < count; ++i) {
+            const auto &v = submesh.vertices[i];
+            vec3_set(&vb->points[i], v.position[0], v.position[1], v.position[2]);
+            vec3_set(&vb->normals[i], v.normal[0], v.normal[1], v.normal[2]);
+            vec2_set(&uv[i], v.uv[0], v.uv[1]);
+        }
+        item.vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
+        gs_vbdata_destroy(vb);
+        if (!item.vertex_buffer) {
+            blog(LOG_ERROR, "[3D Model Source] Vertex-buffer creation failed for material '%s'.",
+                 item.material.name.c_str());
+            for (auto &created : data->render_materials) {
+                if (created.vertex_buffer) gs_vertexbuffer_destroy(created.vertex_buffer);
+                if (created.texture) gs_texture_destroy(created.texture);
+            }
+            data->render_materials.clear();
+            gs_texture_destroy(data->fallback_texture);
+            data->fallback_texture = nullptr;
+            return false;
+        }
+
+        if (!item.material.diffuse_map.empty()) {
+            item.texture = gs_texture_create_from_file(item.material.diffuse_map.c_str());
+            if (!item.texture) {
+                blog(LOG_WARNING, "[3D Model Source] Texture load failed for material '%s': '%s'. Using diffuse color.",
+                     item.material.name.c_str(), item.material.diffuse_map.c_str());
+            } else {
+                blog(LOG_INFO, "[3D Model Source] Texture loaded: material='%s', file='%s', size=%ux%u.",
+                     item.material.name.c_str(), item.material.diffuse_map.c_str(),
+                     gs_texture_get_width(item.texture), gs_texture_get_height(item.texture));
+            }
+        }
+        blog(LOG_INFO, "[3D Model Source] Material ready: name='%s', vertices=%u, Kd=(%.3f,%.3f,%.3f), opacity=%.3f, texture=%s.",
+             item.material.name.c_str(), item.vertex_count,
+             item.material.diffuse[0], item.material.diffuse[1], item.material.diffuse[2],
+             item.material.opacity, item.texture ? item.material.diffuse_map.c_str() : "(none/fallback)");
+        data->render_materials.push_back(std::move(item));
+    }
+    data->vertex_count = 0;
+    for (const auto &m : data->render_materials) data->vertex_count += m.vertex_count;
+    blog(LOG_INFO, "[3D Model Source] GPU material upload complete: %zu material groups, %u vertices.",
+         data->render_materials.size(), data->vertex_count);
+    return !data->render_materials.empty();
 }
 void load_model(ModelSource *data)
 {
@@ -212,10 +237,15 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_rotation_x = gs_effect_get_param_by_name(data->effect, "rotation_x");
         data->param_rotation_y = gs_effect_get_param_by_name(data->effect, "rotation_y");
         data->param_rotation_z = gs_effect_get_param_by_name(data->effect, "rotation_z");
+        data->param_diffuse_tex = gs_effect_get_param_by_name(data->effect, "diffuse_tex");
+        data->param_diffuse_color = gs_effect_get_param_by_name(data->effect, "diffuse_color");
+        data->param_opacity = gs_effect_get_param_by_name(data->effect, "opacity");
+        data->param_use_texture = gs_effect_get_param_by_name(data->effect, "use_texture");
         if (!data->param_target_tex || !data->param_width || !data->param_height ||
             !data->param_scale_x || !data->param_scale_y || !data->param_scale_z ||
             !data->param_position_x || !data->param_position_y || !data->param_position_z ||
-            !data->param_rotation_x || !data->param_rotation_y || !data->param_rotation_z) {
+            !data->param_rotation_x || !data->param_rotation_y || !data->param_rotation_z ||
+            !data->param_diffuse_tex || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture) {
             blog(LOG_ERROR, "[3D Model Source] Required model.effect parameters are missing.");
         } else {
             blog(LOG_INFO, "[3D Model Source] Lua-reference renderer initialized (Custom1 + Draw techniques).");
@@ -310,10 +340,12 @@ void source_update(void *opaque, obs_data_t *settings)
         blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
              data->path.empty() ? "(empty)" : data->path.c_str());
         obs_enter_graphics();
-        if (data->vertex_buffer) {
-            gs_vertexbuffer_destroy(data->vertex_buffer);
-            data->vertex_buffer = nullptr;
+        for (auto &material : data->render_materials) {
+            if (material.vertex_buffer) gs_vertexbuffer_destroy(material.vertex_buffer);
+            if (material.texture) gs_texture_destroy(material.texture);
         }
+        data->render_materials.clear();
+        if (data->fallback_texture) { gs_texture_destroy(data->fallback_texture); data->fallback_texture = nullptr; }
         data->vertex_count = 0;
         load_model(data);
         obs_leave_graphics();
@@ -326,7 +358,7 @@ uint32_t source_height(void *opaque) { return static_cast<ModelSource *>(opaque)
 void source_render(void *opaque, gs_effect_t *)
 {
     auto *data = static_cast<ModelSource *>(opaque);
-    if (!data || !data->target || !data->effect || !data->vertex_buffer || !data->vertex_count)
+    if (!data || !data->target || !data->effect || data->render_materials.empty() || !data->vertex_count)
         return;
 
     gs_texrender_reset(data->target);
@@ -362,10 +394,20 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_rotation_z, data->rotation[2] * radians);
 
     bool model_pass = false;
-    while (gs_effect_loop(data->effect, "Custom1")) {
-        gs_load_vertexbuffer(data->vertex_buffer);
-        gs_draw(GS_TRIS, 0, data->vertex_count);
-        model_pass = true;
+    for (const auto &material : data->render_materials) {
+        vec4 diffuse;
+        vec4_set(&diffuse, material.material.diffuse[0], material.material.diffuse[1],
+                 material.material.diffuse[2], material.material.opacity);
+        gs_effect_set_vec4(data->param_diffuse_color, &diffuse);
+        gs_effect_set_float(data->param_opacity, material.material.opacity);
+        gs_effect_set_float(data->param_use_texture, material.texture ? 1.0f : 0.0f);
+        gs_effect_set_texture(data->param_diffuse_tex,
+                              material.texture ? material.texture : data->fallback_texture);
+        while (gs_effect_loop(data->effect, "Custom1")) {
+            gs_load_vertexbuffer(material.vertex_buffer);
+            gs_draw(GS_TRIS, 0, material.vertex_count);
+            model_pass = true;
+        }
     }
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
