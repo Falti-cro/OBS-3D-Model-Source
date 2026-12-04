@@ -134,6 +134,12 @@ bool upload_mesh(ModelSource *data)
         ModelSource::RenderMaterial item;
         item.material = find_material(submesh.material_name);
         item.vertex_count = static_cast<uint32_t>(submesh.vertices.size());
+        blog(LOG_INFO, "[3D Model Source][GPU MATERIAL] Begin material='%s' vertices=%u.",
+             item.material.name.c_str(), item.vertex_count);
+        blog(LOG_INFO, "[3D Model Source][GPU MATERIAL] Material map assignments: BaseColor='%s' Metallic='%s' Roughness='%s'.",
+             item.material.diffuse_map.empty() ? "(EMPTY)" : item.material.diffuse_map.c_str(),
+             item.material.metallic_map.empty() ? "(EMPTY)" : item.material.metallic_map.c_str(),
+             item.material.roughness_map.empty() ? "(EMPTY)" : item.material.roughness_map.c_str());
 
         gs_vb_data *vb = gs_vbdata_create();
         const size_t count = submesh.vertices.size();
@@ -169,25 +175,36 @@ bool upload_mesh(ModelSource *data)
         }
 
         if (!item.material.diffuse_map.empty()) {
+            blog(LOG_INFO, "[3D Model Source][GPU TEXTURE] BEGIN BaseColor load material='%s' file='%s'.",
+                 item.material.name.c_str(), item.material.diffuse_map.c_str());
             item.texture = gs_texture_create_from_file(item.material.diffuse_map.c_str());
             if (!item.texture) {
-                blog(LOG_WARNING, "[3D Model Source] Texture load failed for material '%s': '%s'. Using diffuse color.",
+                blog(LOG_ERROR, "[3D Model Source][GPU TEXTURE] FAIL BaseColor material='%s' file='%s'.",
                      item.material.name.c_str(), item.material.diffuse_map.c_str());
             } else {
-                blog(LOG_INFO, "[3D Model Source] Texture loaded: material='%s', file='%s', size=%ux%u.",
+                blog(LOG_INFO, "[3D Model Source][GPU TEXTURE] SUCCESS BaseColor material='%s' file='%s' dimensions=%ux%u.",
                      item.material.name.c_str(), item.material.diffuse_map.c_str(),
                      gs_texture_get_width(item.texture), gs_texture_get_height(item.texture));
             }
+        } else {
+            blog(LOG_WARNING, "[3D Model Source][GPU TEXTURE] SKIP BaseColor material='%s': MTL supplied no map_Kd path.",
+                 item.material.name.c_str());
         }
         auto load_scalar_map = [&](const std::string &path, const char *label) -> gs_texture_t * {
-            if (path.empty()) return nullptr;
+            if (path.empty()) {
+                blog(LOG_WARNING, "[3D Model Source][GPU TEXTURE] SKIP %s material='%s': MTL supplied no map path.",
+                     label, item.material.name.c_str());
+                return nullptr;
+            }
+            blog(LOG_INFO, "[3D Model Source][GPU TEXTURE] BEGIN %s load material='%s' file='%s'.",
+                 label, item.material.name.c_str(), path.c_str());
             gs_texture_t *map = gs_texture_create_from_file(path.c_str());
             if (map) {
-                blog(LOG_INFO, "[3D Model Source] %s map loaded: material='%s', file='%s', size=%ux%u.",
+                blog(LOG_INFO, "[3D Model Source][GPU TEXTURE] SUCCESS %s material='%s' file='%s' dimensions=%ux%u.",
                      label, item.material.name.c_str(), path.c_str(),
                      gs_texture_get_width(map), gs_texture_get_height(map));
             } else {
-                blog(LOG_WARNING, "[3D Model Source] %s map load failed: material='%s', file='%s'.",
+                blog(LOG_ERROR, "[3D Model Source][GPU TEXTURE] FAIL %s material='%s' file='%s'.",
                      label, item.material.name.c_str(), path.c_str());
             }
             return map;
