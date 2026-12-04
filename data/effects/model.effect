@@ -5,6 +5,12 @@ uniform float height;
 uniform float scale_x;
 uniform float scale_y;
 uniform float scale_z;
+uniform float position_x;
+uniform float position_y;
+uniform float position_z;
+uniform float rotation_x;
+uniform float rotation_y;
+uniform float rotation_z;
 
 sampler_state textureSampler {
     Filter = Linear;
@@ -35,12 +41,38 @@ ScreenInput VSDefault(ScreenInput v) {
 }
 ModelOutput VSModel(VertexInput v) {
     ModelOutput o;
+
+    // Scale around the model origin.
     float3 p = v.pos.xyz * float3(scale_x, scale_y, scale_z);
-    p.x += width * 0.5;
-    p.y += height * 0.5;
+
+    // Apply Euler rotations in X -> Y -> Z order. Rotation uniforms are radians.
+    float sx = sin(rotation_x);
+    float cx = cos(rotation_x);
+    p = float3(p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx);
+
+    float sy = sin(rotation_y);
+    float cy = cos(rotation_y);
+    p = float3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+
+    float sz = sin(rotation_z);
+    float cz = cos(rotation_z);
+    p = float3(p.x * cz - p.y * sz, p.x * sz + p.y * cz, p.z);
+
+    // Position is measured in output pixels; X grows right, Y grows up.
+    p.x += width * 0.5 + position_x;
+    p.y += height * 0.5 + position_y;
+    p.z += position_z;
+
     o.pos = mul(float4(p, 1.0), ViewProj);
     o.uv = float2(v.uv.x, 1.0 - v.uv.y);
-    o.normal = v.normal;
+
+    // Rotate normals as well, so lighting follows the transformed model.
+    float3 n = v.normal;
+    n = float3(n.x, n.y * cx - n.z * sx, n.y * sx + n.z * cx);
+    n = float3(n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy);
+    n = float3(n.x * cz - n.y * sz, n.x * sz + n.y * cz, n.z);
+    o.normal = n;
+
     return o;
 }
 float4 PSModel(ModelOutput v) : TARGET {
