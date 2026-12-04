@@ -103,6 +103,7 @@ struct ModelSource {
     bool texrender_failure_logged = false;
     bool effect_no_pass_logged = false;
     bool target_readback_logged = false;
+    bool coordinate_diagnostics_logged = false;
 };
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
@@ -308,6 +309,7 @@ void load_model(ModelSource *data)
         return;
     }
 
+    blog(LOG_INFO, "");
     blog(LOG_INFO, "[3D Model Source] Loading OBJ: '%s'", data->path.c_str());
     if (!obj::load(data->path, data->mesh, data->error)) {
         blog(LOG_ERROR, "[3D Model Source] OBJ LOAD FAILED: %s", data->error.c_str());
@@ -596,6 +598,10 @@ void source_render(void *opaque, gs_effect_t *)
     data->last_render_time = now;
     data->has_last_render_time = true;
 
+    gs_rect caller_viewport{};
+    if (!data->coordinate_diagnostics_logged)
+        gs_get_viewport(&caller_viewport);
+
     gs_texrender_reset(data->target);
     if (!gs_texrender_begin(data->target, data->width, data->height)) {
         if (!data->texrender_failure_logged) {
@@ -603,6 +609,13 @@ void source_render(void *opaque, gs_effect_t *)
             data->texrender_failure_logged = true;
         }
         return;
+    }
+
+    if (!data->coordinate_diagnostics_logged) {
+        gs_rect internal_viewport{};
+        gs_get_viewport(&internal_viewport);
+        blog(LOG_INFO, "[3D Model Source][COORD] Before texrender: viewport=(%d,%d %dx%d), source=%ux%u, internal_target=%ux%u.", caller_viewport.x, caller_viewport.y, caller_viewport.cx, caller_viewport.cy, source_width(data), source_height(data), data->width, data->height);
+        blog(LOG_INFO, "[3D Model Source][COORD] Inside texrender: viewport=(%d,%d %dx%d).", internal_viewport.x, internal_viewport.y, internal_viewport.cx, internal_viewport.cy);
     }
 
     // Keep the pixel-space target; VSModel now applies perspective before this orthographic canvas mapping.
@@ -672,6 +685,12 @@ void source_render(void *opaque, gs_effect_t *)
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
 
+    if (!data->coordinate_diagnostics_logged) {
+        gs_rect restored_viewport{};
+        gs_get_viewport(&restored_viewport);
+        blog(LOG_INFO, "[3D Model Source][COORD] After texrender_end: restored viewport=(%d,%d %dx%d).", restored_viewport.x, restored_viewport.y, restored_viewport.cx, restored_viewport.cy);
+    }
+
     if (!model_pass && !data->effect_no_pass_logged) {
         blog(LOG_ERROR, "[3D Model Source] Effect technique 'Custom1' executed no pass.");
         data->effect_no_pass_logged = true;
@@ -679,6 +698,11 @@ void source_render(void *opaque, gs_effect_t *)
 
     gs_texture_t *texture = gs_texrender_get_texture(data->target);
     if (!texture) return;
+
+    if (!data->coordinate_diagnostics_logged) {
+        blog(LOG_INFO, "[3D Model Source][COORD] Final Draw input: texture=%ux%u, sprite region=(0,0 %ux%u), UV expected=(0,0)-(1,1), shader width/height=(%.0f,%.0f).", gs_texture_get_width(texture), gs_texture_get_height(texture), data->width, data->height, static_cast<double>(data->width), static_cast<double>(data->height));
+        data->coordinate_diagnostics_logged = true;
+    }
 
     // One-shot GPU readback: establish whether Custom1 wrote visible pixels
     // into the render target before the final Draw pass samples it.
