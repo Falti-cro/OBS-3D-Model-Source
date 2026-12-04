@@ -129,21 +129,24 @@ float4 PSModel(ModelOutput v) : TARGET {
     if (use_texture > 0.5)
         base_color *= diffuse_tex.Sample(textureSampler, v.uv);
 
+    // A PBR map supplies the per-pixel value; it must replace, not
+    // multiply, the scalar fallback (metallic defaults to zero).
     float metal = saturate(metallic);
     float rough = clamp(roughness, 0.04, 1.0);
     if (use_metallic_map > 0.5)
-        metal *= metallic_tex.Sample(textureSampler, v.uv).r;
+        metal = saturate(metallic_tex.Sample(textureSampler, v.uv).r);
     if (use_roughness_map > 0.5)
-        rough *= roughness_tex.Sample(textureSampler, v.uv).r;
-    rough = clamp(rough, 0.04, 1.0);
+        rough = clamp(roughness_tex.Sample(textureSampler, v.uv).r, 0.04, 1.0);
 
     float3 N = normalize(v.normal);
     float3 V = normalize(float3(0.0, 0.0, 1.0));
     float3 light_vector = float3(light_x, light_y, light_z);
     float light_length = length(light_vector);
+    // The UI vector describes the direction in which light rays travel.
+    // Shading needs the opposite vector: from the surface toward the light.
     float3 L = light_length > 0.0001
-        ? light_vector / light_length
-        : normalize(float3(-0.4, 0.7, -0.6));
+        ? -light_vector / light_length
+        : normalize(float3(0.4, -0.7, 0.6));
     float3 H = normalize(V + L);
     float NdotL = saturate(dot(N, L));
     float NdotV = max(saturate(dot(N, V)), 0.001);
