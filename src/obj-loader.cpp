@@ -75,12 +75,13 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
             row >> transparency;
             current->opacity = 1.0f - transparency;
         } else if (current && tag == "map_Kd") {
-            // MTL map options are uncommon in the first implementation. Use
-            // the final token as the image path so simple and spaced paths work.
-            std::string value, last;
-            while (row >> value) last = value;
-            if (!last.empty()) {
-                std::filesystem::path texture(last);
+            // First implementation supports the standard plain map_Kd path.
+            // Preserve spaces in filenames; advanced MTL map options are not
+            // interpreted yet.
+            std::string value;
+            std::getline(row >> std::ws, value);
+            if (!value.empty()) {
+                std::filesystem::path texture(value);
                 if (texture.is_relative()) texture = file.parent_path() / texture;
                 current->diffuse_map = texture.lexically_normal().string();
             }
