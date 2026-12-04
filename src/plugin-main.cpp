@@ -13,6 +13,8 @@
 #include <cstring>
 #include <string>
 #include <utility>
+#include <mutex>
+#include <vector>
 
 #include "obj-loader.hpp"
 
@@ -118,47 +120,22 @@ struct ModelSource {
     obs_data_t *undo_snapshot = nullptr;
 };
 
-using undo_redo_cb = void (*)(const char *);
-using add_undo_redo_action_fn = void (*)(const char *, undo_redo_cb, undo_redo_cb,
-                                         const char *, const char *, bool);
 thread_local bool applying_undo_redo = false;
 
-add_undo_redo_action_fn get_add_undo_redo_action()
-{
-    // This frontend API was added in OBS 29.1. Resolve it dynamically so the
-    // plugin can still be built against the OBS 28 CI SDK.
-    HMODULE frontend = GetModuleHandleW(L"obs-frontend-api.dll");
-    if (!frontend)
-        return nullptr;
-    return reinterpret_cast<add_undo_redo_action_fn>(
-        GetProcAddress(frontend, "obs_frontend_add_undo_redo_action"));
-}
-
-void apply_undo_redo_settings(const char *payload)
-{
-    if (!payload)
-        return;
-    const char *separator = std::strchr(payload, '\n');
-    if (!separator)
-        return;
-
-    const std::string uuid(payload, static_cast<size_t>(separator - payload));
-    obs_source_t *source = obs_get_source_by_name(uuid.c_str());
-    if (!source)
-        return;
-
-    obs_data_t *settings = obs_data_create_from_json(separator + 1);
-    if (settings) {
-        applying_undo_redo = true;
-        obs_source_update(source, settings);
-        applying_undo_redo = false;
-        obs_data_release(settings);
-    }
-    obs_source_release(source);
-}
-
-void undo_model_settings(const char *payload) { apply_undo_redo_settings(payload); }
-void redo_model_settings(const char *payload) { apply_undo_redo_settings(payload); }
+struct SettingsHistoryEntry {
+    std::string source_name;
+    std::string key;
+    std::string before_json;
+    std::string after_json;
+    std::chrono::steady_clock::time_point changed_at;
+};
+std::mutex history_mutex;
+std::vector<SettingsHistoryEntry> undo_history;
+std::vector<SettingsHistoryEntry> redo_history;
+std::mutex source_names_mutex;
+std::vector<std::string> plugin_source_names;
+HHOOK keyboard_hook = nullptr;
+DWORD keyboard_hook_thread = 0;
 
 std::string serialize_settings(obs_data_t *settings)
 {
@@ -166,69 +143,155 @@ std::string serialize_settings(obs_data_t *settings)
     return json ? json : "{}";
 }
 
-void add_model_settings_undo(ModelSource *data, obs_data_t *before, obs_data_t *after)
+void register_plugin_source(const char *name)
 {
-    if (!data || !data->source || !before || !after || applying_undo_redo)
-        return;
+    if (!name || !*name) return;
+    std::lock_guard<std::mutex> lock(source_names_mutex);
+    if (std::find(plugin_source_names.begin(), plugin_source_names.end(), name) == plugin_source_names.end())
+        plugin_source_names.emplace_back(name);
+}
+void unregister_plugin_source(const char *name)
+{
+    if (!name) return;
+    std::lock_guard<std::mutex> lock(source_names_mutex);
+    plugin_source_names.erase(std::remove(plugin_source_names.begin(), plugin_source_names.end(), name),
+                              plugin_source_names.end());
+}
 
-    const auto add_action = get_add_undo_redo_action();
-    if (!add_action)
-        return;
-
-    const char *source_name = obs_source_get_name(data->source);
-    if (!source_name || !*source_name)
-        return;
-    const std::string uuid(source_name);
-
-    const std::string before_json = serialize_settings(before);
-    const std::string after_json = serialize_settings(after);
-    if (before_json == after_json)
-        return;
-
-    const char *numeric_keys[] = {
-        "position_x", "position_y", "position_z",
-        "rotation_x", "rotation_y", "rotation_z",
-        "scale_x", "scale_y", "scale_z",
-        "autorotate_speed_x", "autorotate_speed_y", "autorotate_speed_z",
-        "camera_orbit_x", "camera_orbit_y", "camera_zoom", "camera_fov",
-        "camera_pan_x", "camera_pan_y", "camera_height", "camera_tilt",
-        "light_x", "light_y", "light_z", "light_intensity",
-        "ambient_intensity", "specular_intensity", "environment_intensity"
+std::string changed_setting_key(obs_data_t *before, obs_data_t *after)
+{
+    const char *keys[] = {
+        "position_x","position_y","position_z","rotation_x","rotation_y","rotation_z",
+        "scale_x","scale_y","scale_z","autorotate_speed_x","autorotate_speed_y","autorotate_speed_z",
+        "camera_orbit_x","camera_orbit_y","camera_zoom","camera_height","camera_tilt","camera_fov",
+        "camera_pan_x","camera_pan_y","light_x","light_y","light_z","light_intensity",
+        "ambient_intensity","specular_intensity","environment_intensity"
     };
-    const char *boolean_keys[] = {"autorotate_x", "autorotate_y", "autorotate_z"};
-    const char *string_keys[] = {"obj_path", "environment_path"};
-
-    std::string changed_key;
-    unsigned changed_count = 0;
-    for (const char *key : numeric_keys) {
-        if (obs_data_get_double(before, key) != obs_data_get_double(after, key)) {
-            changed_key = key;
-            ++changed_count;
-        }
-    }
-    for (const char *key : boolean_keys) {
-        if (obs_data_get_bool(before, key) != obs_data_get_bool(after, key)) {
-            changed_key = key;
-            ++changed_count;
-        }
-    }
+    for (const char *key : keys)
+        if (obs_data_get_double(before, key) != obs_data_get_double(after, key)) return key;
+    const char *bool_keys[] = {"autorotate_x","autorotate_y","autorotate_z"};
+    for (const char *key : bool_keys)
+        if (obs_data_get_bool(before, key) != obs_data_get_bool(after, key)) return key;
+    const char *string_keys[] = {"obj_path","environment_path"};
     for (const char *key : string_keys) {
-        const char *old_value = obs_data_get_string(before, key);
-        const char *new_value = obs_data_get_string(after, key);
-        if (std::strcmp(old_value ? old_value : "", new_value ? new_value : "") != 0) {
-            changed_key = key;
-            ++changed_count;
+        const char *a = obs_data_get_string(before, key);
+        const char *b = obs_data_get_string(after, key);
+        if (std::strcmp(a ? a : "", b ? b : "") != 0) return key;
+    }
+    return "settings";
+}
+
+void record_settings_change(ModelSource *data, obs_data_t *before, obs_data_t *after)
+{
+    if (!data || !data->source || !before || !after || applying_undo_redo) return;
+    const char *name = obs_source_get_name(data->source);
+    if (!name || !*name) return;
+    SettingsHistoryEntry entry;
+    entry.source_name = name;
+    entry.key = changed_setting_key(before, after);
+    entry.before_json = serialize_settings(before);
+    entry.after_json = serialize_settings(after);
+    entry.changed_at = std::chrono::steady_clock::now();
+    if (entry.before_json == entry.after_json) return;
+
+    std::lock_guard<std::mutex> lock(history_mutex);
+    // Slider drags emit many updates. Merge rapid updates to the same control
+    // into one logical undo step while preserving changes to other controls.
+    if (!undo_history.empty()) {
+        auto &last = undo_history.back();
+        const auto age = entry.changed_at - last.changed_at;
+        if (last.source_name == entry.source_name && last.key == entry.key &&
+            age < std::chrono::milliseconds(500)) {
+            last.after_json = entry.after_json;
+            last.changed_at = entry.changed_at;
+            redo_history.clear();
+            return;
         }
     }
+    undo_history.push_back(std::move(entry));
+    if (undo_history.size() > 1000) undo_history.erase(undo_history.begin());
+    redo_history.clear();
+}
 
-    // Keep every completed setting change as a separate undo step.
-    const std::string action_name = changed_count == 1
-        ? std::string("3D Model Source [") + uuid + "]: " + changed_key
-        : std::string("3D Model Source [") + uuid + "]: Settings";
-    const std::string undo_payload = uuid + "\n" + before_json;
-    const std::string redo_payload = uuid + "\n" + after_json;
-    add_action(action_name.c_str(), undo_model_settings, redo_model_settings,
-               undo_payload.c_str(), redo_payload.c_str(), false);
+bool apply_history_entry(const SettingsHistoryEntry &entry, bool use_after)
+{
+    obs_source_t *source = obs_get_source_by_name(entry.source_name.c_str());
+    if (!source) return false;
+    const std::string &json = use_after ? entry.after_json : entry.before_json;
+    obs_data_t *settings = obs_data_create_from_json(json.c_str());
+    if (!settings) { obs_source_release(source); return false; }
+    applying_undo_redo = true;
+    obs_source_update(source, settings);
+    applying_undo_redo = false;
+    obs_data_release(settings);
+    obs_source_release(source);
+    return true;
+}
+
+void perform_history_step(bool redo)
+{
+    SettingsHistoryEntry entry;
+    {
+        std::lock_guard<std::mutex> lock(history_mutex);
+        auto &from = redo ? redo_history : undo_history;
+        if (from.empty()) return;
+        entry = std::move(from.back());
+        from.pop_back();
+    }
+    if (!apply_history_entry(entry, redo)) return;
+    std::lock_guard<std::mutex> lock(history_mutex);
+    (redo ? undo_history : redo_history).push_back(std::move(entry));
+}
+
+bool plugin_properties_window_is_active()
+{
+    HWND active = GetForegroundWindow();
+    if (!active) return false;
+    wchar_t title[512] = {};
+    GetWindowTextW(active, title, static_cast<int>(std::size(title)));
+    const std::wstring window_title(title);
+    if (window_title.empty()) return false;
+    std::lock_guard<std::mutex> lock(source_names_mutex);
+    for (const auto &name : plugin_source_names) {
+        if (name.empty()) continue;
+        const int chars = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, nullptr, 0);
+        if (chars <= 1) continue;
+        std::wstring wide_name(static_cast<size_t>(chars), L'\\0');
+        MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wide_name.data(), chars);
+        wide_name.resize(static_cast<size_t>(chars - 1));
+        if (window_title.find(wide_name) != std::wstring::npos &&
+            (window_title.find(L"Properties") != std::wstring::npos ||
+             window_title.find(L"properties") != std::wstring::npos))
+            return true;
+    }
+    return false;
+}
+
+LRESULT CALLBACK plugin_keyboard_hook(int code, WPARAM key, LPARAM flags)
+{
+    if (code == HC_ACTION && !(flags & (1LL << 30)) && plugin_properties_window_is_active() &&
+        (GetKeyState(VK_CONTROL) & 0x8000)) {
+        const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        if (key == 'Z') {
+            perform_history_step(shift);
+            return 1;
+        }
+        if (key == 'Y') {
+            perform_history_step(true);
+            return 1;
+        }
+    }
+    return CallNextHookEx(keyboard_hook, code, key, flags);
+}
+
+void install_plugin_keyboard_hook()
+{
+    if (keyboard_hook) return;
+    keyboard_hook_thread = GetCurrentThreadId();
+    keyboard_hook = SetWindowsHookExW(WH_KEYBOARD, plugin_keyboard_hook, nullptr, keyboard_hook_thread);
+    if (!keyboard_hook)
+        blog(LOG_WARNING, "[3D Model Source] Could not install focus-scoped Undo/Redo keyboard hook (error=%lu).",
+             GetLastError());
 }
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
@@ -451,6 +514,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
 {
     auto *data = new ModelSource();
     data->source = source;
+    register_plugin_source(obs_source_get_name(source));
     const char *path = obs_data_get_string(settings, "obj_path");
     if (path) data->path = path;
     const char *environment_path = obs_data_get_string(settings, "environment_path");
@@ -464,6 +528,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
+    data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
+    data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     data->camera_fov = static_cast<float>(obs_data_get_double(settings, "camera_fov"));
     if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 53.13f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
@@ -590,6 +656,7 @@ void source_destroy(void *opaque)
     release_gpu(data);
     blog(LOG_INFO, "[3D Model Source] Destroying source (OBJ='%s').", data->path.c_str());
     obs_leave_graphics();
+    if (data->source) unregister_plugin_source(obs_source_get_name(data->source));
     if (data->undo_snapshot)
         obs_data_release(data->undo_snapshot);
     delete data;
@@ -617,7 +684,7 @@ void source_update(void *opaque, obs_data_t *settings)
     obs_data_t *new_snapshot = obs_data_create();
     obs_data_apply(new_snapshot, settings);
     if (data->undo_snapshot && !applying_undo_redo)
-        add_model_settings_undo(data, data->undo_snapshot, new_snapshot);
+        record_settings_change(data, data->undo_snapshot, new_snapshot);
 
     const bool path_changed = new_path != data->path;
     data->path = new_path;
@@ -1088,6 +1155,15 @@ bool obs_module_load(void)
     info.get_properties = source_properties;
     info.video_render = source_render;
     obs_register_source(&info);
+    install_plugin_keyboard_hook();
     blog(LOG_INFO, "[obs-3d-model-source] registered real-time OBJ 3D source");
     return true;
+}
+
+void obs_module_unload(void)
+{
+    if (keyboard_hook) {
+        UnhookWindowsHookEx(keyboard_hook);
+        keyboard_hook = nullptr;
+    }
 }
