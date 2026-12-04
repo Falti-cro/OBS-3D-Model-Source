@@ -16,6 +16,12 @@ uniform float camera_orbit_y;
 uniform float camera_zoom;
 uniform float camera_pan_x;
 uniform float camera_pan_y;
+uniform float light_x;
+uniform float light_y;
+uniform float light_z;
+uniform float light_intensity;
+uniform float ambient_intensity;
+uniform float specular_intensity;
 uniform texture2d diffuse_tex;
 uniform texture2d metallic_tex;
 uniform texture2d roughness_tex;
@@ -133,7 +139,7 @@ float4 PSModel(ModelOutput v) : TARGET {
 
     float3 N = normalize(v.normal);
     float3 V = normalize(float3(0.0, 0.0, 1.0));
-    float3 L = normalize(float3(-0.4, 0.7, -0.6));
+    float3 L = normalize(float3(light_x, light_y, light_z));
     float3 H = normalize(V + L);
     float NdotL = saturate(dot(N, L));
     float NdotV = max(saturate(dot(N, V)), 0.001);
@@ -147,9 +153,12 @@ float4 PSModel(ModelOutput v) : TARGET {
     float k = (rough + 1.0) * (rough + 1.0) / 8.0;
     float G = GeometrySchlickGGX(NdotV, k) * GeometrySchlickGGX(max(NdotL, 0.001), k);
     float3 specular = (D * G * F) / max(4.0 * NdotV * max(NdotL, 0.001), 0.001);
+    specular *= max(specular_intensity, 0.0);
     float3 diffuseWeight = (1.0 - F) * (1.0 - metal);
-    float3 direct = (diffuseWeight * base_color.rgb / 3.14159265 + specular) * NdotL;
-    float3 ambient = base_color.rgb * (0.18 * (1.0 - metal)) + F0 * 0.025;
+    float3 direct = (diffuseWeight * base_color.rgb / 3.14159265 + specular) *
+                    NdotL * max(light_intensity, 0.0);
+    float3 ambient = base_color.rgb * (max(ambient_intensity, 0.0) * (1.0 - metal)) +
+                     F0 * 0.025 * max(ambient_intensity, 0.0);
     return float4(ambient + direct, base_color.a * opacity);
 }
 float4 PassThrough(ScreenInput v) : TARGET {
