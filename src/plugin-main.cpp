@@ -387,6 +387,8 @@ void source_update(void *opaque, obs_data_t *settings)
         for (auto &material : data->render_materials) {
             if (material.vertex_buffer) gs_vertexbuffer_destroy(material.vertex_buffer);
             if (material.texture) gs_texture_destroy(material.texture);
+            if (material.metallic_texture) gs_texture_destroy(material.metallic_texture);
+            if (material.roughness_texture) gs_texture_destroy(material.roughness_texture);
         }
         data->render_materials.clear();
         if (data->fallback_texture) { gs_texture_destroy(data->fallback_texture); data->fallback_texture = nullptr; }
