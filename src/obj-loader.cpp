@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace obj {
@@ -46,6 +48,45 @@ std::array<float, 3> face_normal(const Vertex &a, const Vertex &b, const Vertex 
     else n={0.0f,0.0f,1.0f};
     return n;
 }
+
+void load_mtl(const std::filesystem::path &file, Mesh &mesh)
+{
+    std::ifstream in(file);
+    if (!in) return;
+    Material *current = nullptr;
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream row(line);
+        std::string tag;
+        row >> tag;
+        if (tag.empty() || tag[0] == '#') continue;
+        if (tag == "newmtl") {
+            std::string name;
+            std::getline(row >> std::ws, name);
+            mesh.materials.push_back({});
+            current = &mesh.materials.back();
+            current->name = name;
+        } else if (current && tag == "Kd") {
+            row >> current->diffuse[0] >> current->diffuse[1] >> current->diffuse[2];
+        } else if (current && tag == "d") {
+            row >> current->opacity;
+        } else if (current && tag == "Tr") {
+            float transparency = 0.0f;
+            row >> transparency;
+            current->opacity = 1.0f - transparency;
+        } else if (current && tag == "map_Kd") {
+            // MTL map options are uncommon in the first implementation. Use
+            // the final token as the image path so simple and spaced paths work.
+            std::string value, last;
+            while (row >> value) last = value;
+            if (!last.empty()) {
+                std::filesystem::path texture(last);
+                if (texture.is_relative()) texture = file.parent_path() / texture;
+                current->diffuse_map = texture.lexically_normal().string();
+            }
+        }
+    }
+}
 }
 
 bool load(const std::string &path, Mesh &mesh, std::string &error)
@@ -56,6 +97,20 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     std::vector<std::array<float, 3>> positions, normals;
     std::vector<std::array<float, 2>> texcoords;
     mesh = {};
+    std::string active_material;
+    std::unordered_map<std::string, size_t> submesh_indices;
+    auto get_submesh = [&](const std::string &name) -> Submesh & {
+        auto it = submesh_indices.find(name);
+        if (it == submesh_indices.end()) {
+            const size_t index = mesh.submeshes.size();
+            submesh_indices.emplace(name, index);
+            mesh.submeshes.push_back({});
+            mesh.submeshes.back().material_name = name;
+            return mesh.submeshes.back();
+        }
+        return mesh.submeshes[it->second];
+    };
+
     std::string line;
     size_t line_no = 0;
     while (std::getline(in, line)) {
@@ -78,6 +133,8 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
             texcoords.push_back(uv);
         } else if (tag == "mtllib") {
             std::getline(row >> std::ws, mesh.material_library);
+        } else if (tag == "usemtl") {
+            std::getline(row >> std::ws, active_material);
         } else if (tag == "f") {
             std::vector<Vertex> face;
             std::string item;
@@ -94,12 +151,14 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
                 face.push_back(v);
             }
             if (face.size()<3) { error = "Face has fewer than three vertices at line " + std::to_string(line_no); return false; }
+            Submesh &submesh = get_submesh(active_material);
             for(size_t i=1;i+1<face.size();++i) {
                 Vertex tri[3]={face[0],face[i],face[i+1]};
                 const auto n=face_normal(tri[0],tri[1],tri[2]);
                 for(Vertex &v:tri) {
                     const float nl=std::sqrt(v.normal[0]*v.normal[0]+v.normal[1]*v.normal[1]+v.normal[2]*v.normal[2]);
                     if(nl<1.0e-8f) v.normal=n;
+                    submesh.vertices.push_back(v);
                     mesh.vertices.push_back(v);
                 }
             }
@@ -107,7 +166,14 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     }
     if(mesh.vertices.empty()) { error="OBJ contains no renderable faces."; return false; }
 
-    // Center and normalize the model so that an arbitrary OBJ starts at a useful size.
+    const std::filesystem::path obj_file(path);
+    if (!mesh.material_library.empty()) {
+        std::filesystem::path mtl_file(mesh.material_library);
+        if (mtl_file.is_relative()) mtl_file = obj_file.parent_path() / mtl_file;
+        load_mtl(mtl_file.lexically_normal(), mesh);
+    }
+
+    // Center and normalize all submeshes using the same model bounds.
     std::array<float,3> lo=mesh.vertices.front().position, hi=lo;
     for(const Vertex &v:mesh.vertices) for(int k=0;k<3;++k) {
         lo[k]=std::min(lo[k],v.position[k]); hi[k]=std::max(hi[k],v.position[k]);
@@ -117,6 +183,9 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     for(int k=0;k<3;++k) { center[k]=(lo[k]+hi[k])*0.5f; extent=std::max(extent,hi[k]-lo[k]); }
     const float normalize=(extent>1.0e-6f)?(2.0f/extent):1.0f;
     for(Vertex &v:mesh.vertices) for(int k=0;k<3;++k) v.position[k]=(v.position[k]-center[k])*normalize;
+    for(Submesh &submesh:mesh.submeshes)
+        for(Vertex &v:submesh.vertices)
+            for(int k=0;k<3;++k) v.position[k]=(v.position[k]-center[k])*normalize;
     return true;
 }
 }
