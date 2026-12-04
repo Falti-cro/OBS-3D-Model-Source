@@ -103,7 +103,7 @@ ModelOutput VSModel(VertexInput v) {
     p.z += position_z;
     float halfFovRadians = camera_fov * 0.00872664625997;
     float focalLength = (height * 0.5) / max(tan(halfFovRadians), 0.0001);
-    float viewDepth = max(focalLength - p.z, focalLength * 0.1);
+    float viewDepth = max(focalLength + p.z, focalLength * 0.1);
     float perspective = focalLength / viewDepth;
 
     // Convert the perspective-projected point back to the existing pixel-space
