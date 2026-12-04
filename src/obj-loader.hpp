@@ -9,9 +9,21 @@ struct Vertex {
     std::array<float, 3> normal{};
     std::array<float, 2> uv{};
 };
-struct Mesh {
+struct Material {
+    std::string name;
+    std::string diffuse_map;
+    std::array<float, 3> diffuse{1.0f, 1.0f, 1.0f};
+    float opacity = 1.0f;
+};
+struct Submesh {
+    std::string material_name;
     std::vector<Vertex> vertices;
+};
+struct Mesh {
+    std::vector<Vertex> vertices; // retained for compatibility/diagnostics
     std::string material_library;
+    std::vector<Material> materials;
+    std::vector<Submesh> submeshes;
 };
 bool load(const std::string &path, Mesh &mesh, std::string &error);
 }
