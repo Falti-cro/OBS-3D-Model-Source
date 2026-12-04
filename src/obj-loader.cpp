@@ -68,22 +68,28 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
             current->name = name;
         } else if (current && tag == "Kd") {
             row >> current->diffuse[0] >> current->diffuse[1] >> current->diffuse[2];
+        } else if (current && tag == "Pm") {
+            row >> current->metallic;
+        } else if (current && tag == "Pr") {
+            row >> current->roughness;
         } else if (current && tag == "d") {
             row >> current->opacity;
         } else if (current && tag == "Tr") {
             float transparency = 0.0f;
             row >> transparency;
             current->opacity = 1.0f - transparency;
-        } else if (current && tag == "map_Kd") {
-            // First implementation supports the standard plain map_Kd path.
-            // Preserve spaces in filenames; advanced MTL map options are not
-            // interpreted yet.
+        } else if (current && (tag == "map_Kd" || tag == "map_Pm" || tag == "map_Pr")) {
+            // Supports plain Wavefront/PBR map paths, including spaces.
+            // Advanced map options (such as -s/-o) are not interpreted.
             std::string value;
             std::getline(row >> std::ws, value);
             if (!value.empty()) {
                 std::filesystem::path texture(value);
                 if (texture.is_relative()) texture = file.parent_path() / texture;
-                current->diffuse_map = texture.lexically_normal().string();
+                const std::string resolved = texture.lexically_normal().string();
+                if (tag == "map_Kd") current->diffuse_map = resolved;
+                else if (tag == "map_Pm") current->metallic_map = resolved;
+                else current->roughness_map = resolved;
             }
         }
     }
