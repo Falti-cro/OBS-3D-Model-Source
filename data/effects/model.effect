@@ -11,6 +11,10 @@ uniform float position_z;
 uniform float rotation_x;
 uniform float rotation_y;
 uniform float rotation_z;
+uniform texture2d diffuse_tex;
+uniform float4 diffuse_color;
+uniform float opacity;
+uniform float use_texture;
 
 sampler_state textureSampler {
     Filter = Linear;
@@ -77,7 +81,10 @@ ModelOutput VSModel(VertexInput v) {
 }
 float4 PSModel(ModelOutput v) : TARGET {
     float light = 0.25 + 0.75 * saturate(dot(normalize(v.normal), normalize(float3(-0.4, 0.7, -0.6))));
-    return float4(float3(0.72, 0.78, 0.88) * light, 1.0);
+    float4 base_color = diffuse_color;
+    if (use_texture > 0.5)
+        base_color *= diffuse_tex.Sample(textureSampler, v.uv);
+    return float4(base_color.rgb * light, base_color.a * opacity);
 }
 float4 PassThrough(ScreenInput v) : TARGET {
     return target_tex.Sample(textureSampler, v.uv);
