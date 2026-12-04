@@ -32,6 +32,11 @@ struct ModelSource {
     gs_eparam_t *param_rotation_x = nullptr;
     gs_eparam_t *param_rotation_y = nullptr;
     gs_eparam_t *param_rotation_z = nullptr;
+    gs_eparam_t *param_camera_orbit_x = nullptr;
+    gs_eparam_t *param_camera_orbit_y = nullptr;
+    gs_eparam_t *param_camera_zoom = nullptr;
+    gs_eparam_t *param_camera_pan_x = nullptr;
+    gs_eparam_t *param_camera_pan_y = nullptr;
     gs_eparam_t *param_diffuse_tex = nullptr;
     gs_eparam_t *param_diffuse_color = nullptr;
     gs_eparam_t *param_opacity = nullptr;
@@ -60,6 +65,11 @@ struct ModelSource {
     float position[3] = {0.0f, 0.0f, 0.0f};
     float rotation[3] = {0.0f, 0.0f, 0.0f};
     float scale[3] = {1.0f, 1.0f, 1.0f};
+    float camera_orbit_x = 0.0f;
+    float camera_orbit_y = 0.0f;
+    float camera_zoom = 1.0f;
+    float camera_pan_x = 0.0f;
+    float camera_pan_y = 0.0f;
     bool render_attempt_logged = false;
     bool render_success_logged = false;
     bool render_blocked_logged = false;
@@ -231,6 +241,18 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
     blog(LOG_INFO, "[3D Model Source] Creating source: OBJ='%s', output=%ux%u.",
          data->path.empty() ? "(not set)" : data->path.c_str(), data->width, data->height);
+    data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
+    data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
+    data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
+    if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
+    data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
+    data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
+    data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
+    data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
+    data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
+    if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
+    data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
+    data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -273,6 +295,11 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_rotation_x = gs_effect_get_param_by_name(data->effect, "rotation_x");
         data->param_rotation_y = gs_effect_get_param_by_name(data->effect, "rotation_y");
         data->param_rotation_z = gs_effect_get_param_by_name(data->effect, "rotation_z");
+        data->param_camera_orbit_x = gs_effect_get_param_by_name(data->effect, "camera_orbit_x");
+        data->param_camera_orbit_y = gs_effect_get_param_by_name(data->effect, "camera_orbit_y");
+        data->param_camera_zoom = gs_effect_get_param_by_name(data->effect, "camera_zoom");
+        data->param_camera_pan_x = gs_effect_get_param_by_name(data->effect, "camera_pan_x");
+        data->param_camera_pan_y = gs_effect_get_param_by_name(data->effect, "camera_pan_y");
         data->param_diffuse_tex = gs_effect_get_param_by_name(data->effect, "diffuse_tex");
         data->param_diffuse_color = gs_effect_get_param_by_name(data->effect, "diffuse_color");
         data->param_opacity = gs_effect_get_param_by_name(data->effect, "opacity");
@@ -287,6 +314,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_scale_x || !data->param_scale_y || !data->param_scale_z ||
             !data->param_position_x || !data->param_position_y || !data->param_position_z ||
             !data->param_rotation_x || !data->param_rotation_y || !data->param_rotation_z ||
+            !data->param_camera_orbit_x || !data->param_camera_orbit_y ||
+            !data->param_camera_zoom || !data->param_camera_pan_x || !data->param_camera_pan_y ||
             !data->param_diffuse_tex || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture ||
             !data->param_metallic || !data->param_roughness || !data->param_metallic_tex ||
             !data->param_roughness_tex || !data->param_use_metallic_map || !data->param_use_roughness_map) {
@@ -340,6 +369,7 @@ void source_update(void *opaque, obs_data_t *settings)
     const float old_position[3] = {data->position[0], data->position[1], data->position[2]};
     const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
     const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
+    const float old_camera[5] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_pan_x, data->camera_pan_y};
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -372,6 +402,14 @@ void source_update(void *opaque, obs_data_t *settings)
     if (old_width != data->width || old_height != data->height) {
         blog(LOG_INFO, "[3D Model Source] Parameter changed: Output size %ux%u -> %ux%u.",
              old_width, old_height, data->width, data->height);
+    }
+    const char *camera_names[] = {"Orbit X", "Orbit Y", "Zoom", "Pan X", "Pan Y"};
+    const float new_camera[5] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_pan_x, data->camera_pan_y};
+    for (int i = 0; i < 5; ++i) {
+        if (old_camera[i] != new_camera[i]) {
+            blog(LOG_INFO, "[3D Model Source] Camera control changed: %s: %.4f -> %.4f.", camera_names[i], old_camera[i], new_camera[i]);
+            transform_changed = true;
+        }
     }
     if (transform_changed) {
         blog(LOG_INFO,
@@ -438,6 +476,11 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_rotation_x, data->rotation[0] * radians);
     gs_effect_set_float(data->param_rotation_y, data->rotation[1] * radians);
     gs_effect_set_float(data->param_rotation_z, data->rotation[2] * radians);
+    gs_effect_set_float(data->param_camera_orbit_x, data->camera_orbit_x * radians);
+    gs_effect_set_float(data->param_camera_orbit_y, data->camera_orbit_y * radians);
+    gs_effect_set_float(data->param_camera_zoom, data->camera_zoom);
+    gs_effect_set_float(data->param_camera_pan_x, data->camera_pan_x);
+    gs_effect_set_float(data->param_camera_pan_y, data->camera_pan_y);
 
     bool model_pass = false;
     for (const auto &material : data->render_materials) {
@@ -570,6 +613,11 @@ obs_properties_t *source_properties(void *)
     const char *pos[] = {"position_x", "position_y", "position_z"};
     const char *rot[] = {"rotation_x", "rotation_y", "rotation_z"};
     const char *scale[] = {"scale_x", "scale_y", "scale_z"};
+    obs_properties_add_float_slider(props, "camera_orbit_x", "Camera Orbit X", -180.0, 180.0, 1.0);
+    obs_properties_add_float_slider(props, "camera_orbit_y", "Camera Orbit Y", -180.0, 180.0, 1.0);
+    obs_properties_add_float_slider(props, "camera_zoom", "Camera Zoom", 0.10, 5.0, 0.01);
+    obs_properties_add_float_slider(props, "camera_pan_x", "Camera Pan X", -500.0, 500.0, 1.0);
+    obs_properties_add_float_slider(props, "camera_pan_y", "Camera Pan Y", -500.0, 500.0, 1.0);
     for (int i = 0; i < 3; ++i) {
         const std::string p = std::string("Position ") + axes[i];
         const std::string r = std::string("Rotation ") + axes[i] + " (degrees)";
@@ -597,6 +645,11 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "scale_x", 1.0);
     obs_data_set_default_double(settings, "scale_y", 1.0);
     obs_data_set_default_double(settings, "scale_z", 1.0);
+    obs_data_set_default_double(settings, "camera_orbit_x", 0.0);
+    obs_data_set_default_double(settings, "camera_orbit_y", 0.0);
+    obs_data_set_default_double(settings, "camera_zoom", 1.0);
+    obs_data_set_default_double(settings, "camera_pan_x", 0.0);
+    obs_data_set_default_double(settings, "camera_pan_y", 0.0);
 }
 }
 
