@@ -98,8 +98,24 @@ bool upload_mesh(ModelSource *data)
         data->vertex_buffer = nullptr;
     }
     data->vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
-    gs_vbdata_destroy(vb);
     data->vertex_count = static_cast<uint32_t>(count);
+
+    // Read back OBS' retained CPU-side vertex data. This distinguishes a
+    // missing NORMAL stream in the created vertex buffer from a later D3D11
+    // input-layout/buffer binding problem.
+    const gs_vb_data *stored = data->vertex_buffer
+        ? gs_vertexbuffer_get_data(data->vertex_buffer)
+        : nullptr;
+    blog(LOG_INFO,
+         "[3D Model Source] Vertex-buffer readback: buffer=%p data=%p points=%p normals=%p num=%zu tex=%zu.",
+         static_cast<void *>(data->vertex_buffer),
+         static_cast<const void *>(stored),
+         stored ? static_cast<const void *>(stored->points) : nullptr,
+         stored ? static_cast<const void *>(stored->normals) : nullptr,
+         stored ? stored->num : 0,
+         stored ? stored->num_tex : 0);
+
+    gs_vbdata_destroy(vb);
 
     if (!data->vertex_buffer) {
         blog(LOG_ERROR, "[3D Model Source] Explicit GPU vertex-buffer creation FAILED (%u vertices).",
