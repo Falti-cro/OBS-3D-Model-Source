@@ -4,6 +4,8 @@
 #include <util/bmem.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -71,6 +73,13 @@ struct ModelSource {
     float position[3] = {0.0f, 0.0f, 0.0f};
     float rotation[3] = {0.0f, 0.0f, 0.0f};
     float scale[3] = {1.0f, 1.0f, 1.0f};
+    std::atomic<bool> autorotate_enabled[3] = {false, false, false};
+    float autorotate_speed[3] = {10.0f, 10.0f, 10.0f};
+    std::chrono::steady_clock::time_point last_render_time{};
+    bool has_last_render_time = false;
+    struct HotkeyContext { ModelSource *source; int axis; };
+    HotkeyContext hotkey_contexts[3]{};
+    obs_hotkey_id autorotate_hotkeys[3] = {OBS_INVALID_HOTKEY_ID, OBS_INVALID_HOTKEY_ID, OBS_INVALID_HOTKEY_ID};
     float camera_orbit_x = 0.0f;
     float camera_orbit_y = 0.0f;
     float camera_zoom = 1.0f;
@@ -89,6 +98,29 @@ struct ModelSource {
 };
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
+
+void autorotate_hotkey(void *opaque, obs_hotkey_id, obs_hotkey_t *, bool pressed)
+{
+    if (!pressed || !opaque) return;
+    auto *context = static_cast<ModelSource::HotkeyContext *>(opaque);
+    ModelSource *data = context->source;
+    const int axis = context->axis;
+    const bool enabled = !data->autorotate_enabled[axis].load();
+    data->autorotate_enabled[axis].store(enabled);
+
+    // Keep the checkbox in the source properties synchronized with the hotkey.
+    obs_data_t *settings = obs_source_get_settings(data->source);
+    if (settings) {
+        const char *keys[] = {"autorotate_x", "autorotate_y", "autorotate_z"};
+        const char *rotation_keys[] = {"rotation_x", "rotation_y", "rotation_z"};
+        obs_data_set_bool(settings, keys[axis], enabled);
+        obs_data_set_double(settings, rotation_keys[axis], data->rotation[axis]);
+        obs_source_update(data->source, settings);
+        obs_data_release(settings);
+    }
+    const char *axis_names[] = {"X", "Y", "Z"};
+    blog(LOG_INFO, "[3D Model Source] Autorotate %s %s via hotkey.", axis_names[axis], enabled ? "enabled" : "disabled");
+}
 
 void release_gpu(ModelSource *data)
 {
@@ -282,10 +314,21 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
         const char *sc = i == 0 ? "scale_x" : i == 1 ? "scale_y" : "scale_z";
+        const char *enabled_key = i == 0 ? "autorotate_x" : i == 1 ? "autorotate_y" : "autorotate_z";
+        const char *speed_key = i == 0 ? "autorotate_speed_x" : i == 1 ? "autorotate_speed_y" : "autorotate_speed_z";
         data->position[i] = static_cast<float>(obs_data_get_double(settings, p));
         data->rotation[i] = static_cast<float>(obs_data_get_double(settings, r));
         const double value = obs_data_get_double(settings, sc);
         data->scale[i] = value == 0.0 ? 1.0f : static_cast<float>(value);
+        data->autorotate_enabled[i].store(obs_data_get_bool(settings, enabled_key));
+        data->autorotate_speed[i] = static_cast<float>(obs_data_get_double(settings, speed_key));
+    }
+
+    const char *hotkey_names[] = {"obs_3d_model_source.autorotate_x", "obs_3d_model_source.autorotate_y", "obs_3d_model_source.autorotate_z"};
+    const char *hotkey_descriptions[] = {"Toggle 3D Model Source Autorotate X", "Toggle 3D Model Source Autorotate Y", "Toggle 3D Model Source Autorotate Z"};
+    for (int i = 0; i < 3; ++i) {
+        data->hotkey_contexts[i] = {data, i};
+        data->autorotate_hotkeys[i] = obs_hotkey_register_source(source, hotkey_names[i], hotkey_descriptions[i], autorotate_hotkey, &data->hotkey_contexts[i]);
     }
 
     obs_enter_graphics();
@@ -413,10 +456,14 @@ void source_update(void *opaque, obs_data_t *settings)
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
         const char *sc = i == 0 ? "scale_x" : i == 1 ? "scale_y" : "scale_z";
+        const char *enabled_key = i == 0 ? "autorotate_x" : i == 1 ? "autorotate_y" : "autorotate_z";
+        const char *speed_key = i == 0 ? "autorotate_speed_x" : i == 1 ? "autorotate_speed_y" : "autorotate_speed_z";
         data->position[i] = static_cast<float>(obs_data_get_double(settings, p));
         data->rotation[i] = static_cast<float>(obs_data_get_double(settings, r));
         data->scale[i] = static_cast<float>(obs_data_get_double(settings, sc));
         if (std::abs(data->scale[i]) < 0.001f) data->scale[i] = 0.001f;
+        data->autorotate_enabled[i].store(obs_data_get_bool(settings, enabled_key));
+        data->autorotate_speed[i] = static_cast<float>(obs_data_get_double(settings, speed_key));
     }
 
     bool transform_changed = false;
@@ -479,6 +526,22 @@ void source_render(void *opaque, gs_effect_t *)
     auto *data = static_cast<ModelSource *>(opaque);
     if (!data || !data->target || !data->effect || data->render_materials.empty() || !data->vertex_count)
         return;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (data->has_last_render_time) {
+        double elapsed = std::chrono::duration<double>(now - data->last_render_time).count();
+        // Avoid a large angle jump after OBS has stopped rendering this source.
+        elapsed = std::clamp(elapsed, 0.0, 0.25);
+        for (int i = 0; i < 3; ++i) {
+            if (data->autorotate_enabled[i].load()) {
+                data->rotation[i] += data->autorotate_speed[i] * static_cast<float>(elapsed / 60.0);
+                data->rotation[i] = std::fmod(data->rotation[i], 360.0f);
+                if (data->rotation[i] < 0.0f) data->rotation[i] += 360.0f;
+            }
+        }
+    }
+    data->last_render_time = now;
+    data->has_last_render_time = true;
 
     gs_texrender_reset(data->target);
     if (!gs_texrender_begin(data->target, data->width, data->height)) {
@@ -657,9 +720,15 @@ obs_properties_t *source_properties(void *)
     const char *rot[] = {"rotation_x", "rotation_y", "rotation_z"};
     const char *scale[] = {"scale_x", "scale_y", "scale_z"};
     const char *pos[] = {"position_x", "position_y", "position_z"};
+    const char *autorotate_enabled[] = {"autorotate_x", "autorotate_y", "autorotate_z"};
+    const char *autorotate_speed[] = {"autorotate_speed_x", "autorotate_speed_y", "autorotate_speed_z"};
     for (int i = 0; i < 3; ++i) {
         const std::string label = std::string("Rotation ") + axes[i] + " (degrees)";
         obs_properties_add_float_slider(object, rot[i], label.c_str(), 0.0, 359.0, 1.0);
+        const std::string auto_label = std::string("Autorotate ") + axes[i];
+        obs_properties_add_bool(object, autorotate_enabled[i], auto_label.c_str());
+        const std::string speed_label = std::string("Rotation ") + axes[i] + " (degrees/minute)";
+        obs_properties_add_float(object, autorotate_speed[i], speed_label.c_str(), -3600.0, 3600.0, 1.0);
     }
     for (int i = 0; i < 3; ++i) {
         const std::string label = std::string("Scale ") + axes[i];
@@ -701,6 +770,12 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "rotation_x", 0.0);
     obs_data_set_default_double(settings, "rotation_y", 0.0);
     obs_data_set_default_double(settings, "rotation_z", 0.0);
+    obs_data_set_default_bool(settings, "autorotate_x", false);
+    obs_data_set_default_bool(settings, "autorotate_y", false);
+    obs_data_set_default_bool(settings, "autorotate_z", false);
+    obs_data_set_default_double(settings, "autorotate_speed_x", 10.0);
+    obs_data_set_default_double(settings, "autorotate_speed_y", 10.0);
+    obs_data_set_default_double(settings, "autorotate_speed_z", 10.0);
     obs_data_set_default_double(settings, "scale_x", 1.0);
     obs_data_set_default_double(settings, "scale_y", 1.0);
     obs_data_set_default_double(settings, "scale_z", 1.0);
