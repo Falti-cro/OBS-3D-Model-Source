@@ -139,7 +139,7 @@ void apply_undo_redo_settings(const char *payload)
         return;
 
     const std::string uuid(payload, static_cast<size_t>(separator - payload));
-    obs_source_t *source = obs_get_source_by_uuid(uuid.c_str());
+    obs_source_t *source = obs_get_source_by_name(uuid.c_str());
     if (!source)
         return;
 
@@ -158,9 +158,8 @@ void redo_model_settings(const char *payload) { apply_undo_redo_settings(payload
 
 std::string serialize_settings(obs_data_t *settings)
 {
-    char *json = obs_data_get_json(settings);
-    std::string result = json ? json : "{}";
-    bfree(json);
+    const char *json = obs_data_get_json(settings);
+    return json ? json : "{}";
     return result;
 }
 
@@ -173,10 +172,10 @@ void add_model_settings_undo(ModelSource *data, obs_data_t *before, obs_data_t *
     if (!add_action)
         return;
 
-    const char *uuid_value = obs_source_get_uuid(data->source);
-    if (!uuid_value || !*uuid_value)
+    const char *source_name = obs_source_get_name(data->source);
+    if (!source_name || !*source_name)
         return;
-    const std::string uuid(uuid_value);
+    const std::string uuid(source_name);
 
     const std::string before_json = serialize_settings(before);
     const std::string after_json = serialize_settings(after);
