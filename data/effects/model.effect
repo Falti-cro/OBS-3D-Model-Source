@@ -42,7 +42,6 @@ struct ModelOutput {
     float4 pos : POSITION;
     float2 uv : TEXCOORD0;
     float3 normal : NORMAL;
-    float3 light_dir : TEXCOORD1;
 };
 struct ScreenInput {
     float4 pos : POSITION;
@@ -58,64 +57,51 @@ ScreenInput VSDefault(ScreenInput v) {
 ModelOutput VSModel(VertexInput v) {
     ModelOutput o;
 
-    // Model transform: scale and Euler rotation are independent of the camera.
+    // Scale around the model origin.
     float3 p = v.pos.xyz * float3(scale_x, scale_y, scale_z);
-    float sx = sin(rotation_x), cx = cos(rotation_x);
+
+    // Apply Euler rotations in X -> Y -> Z order. Rotation uniforms are radians.
+    float sx = sin(rotation_x);
+    float cx = cos(rotation_x);
     p = float3(p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx);
-    float sy = sin(rotation_y), cy = cos(rotation_y);
+
+    float sy = sin(rotation_y);
+    float cy = cos(rotation_y);
     p = float3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
-    float sz = sin(rotation_z), cz = cos(rotation_z);
+
+    float sz = sin(rotation_z);
+    float cz = cos(rotation_z);
     p = float3(p.x * cz - p.y * sz, p.x * sz + p.y * cz, p.z);
 
-    float3 world_pos = p + float3(position_x, position_y, position_z);
+    // Camera orbit is applied after the model's own rotation. The model stays
+    // centered while the view direction changes.
+    float cox = sin(camera_orbit_x);
+    float coxc = cos(camera_orbit_x);
+    p = float3(p.x, p.y * coxc - p.z * cox, p.y * cox + p.z * coxc);
+    float coy = sin(camera_orbit_y);
+    float coyc = cos(camera_orbit_y);
+    p = float3(p.x * coyc + p.z * coy, p.y, -p.x * coy + p.z * coyc);
 
-    // Real orbit camera: camera position changes while the model stays fixed.
-    float pitch = clamp(camera_orbit_x, -1.55334, 1.55334);
-    float yaw = camera_orbit_y;
-    float sp = sin(pitch), cp = cos(pitch);
-    float syaw = sin(yaw), cyaw = cos(yaw);
-    float3 forward = float3(-syaw * cp, -sp, -cyaw * cp);
-    float3 right = float3(cyaw, 0.0, -syaw);
-    float3 up = float3(syaw * sp, cp, cyaw * sp);
+    // Zoom changes the camera distance around the model origin; pan is in pixels.
+    p *= camera_zoom;
 
-    // Keep the camera outside the normalized model bounds at every zoom level.
-    // Zoom is applied as focal-length magnification, not by moving the camera
-    // through the model. This prevents near-zero/negative depth explosions
-    // when the model is rotated around its Y axis.
-    const float camera_distance = 720.0;
-    float3 camera_pos = -forward * camera_distance;
-    float3 relative_pos = world_pos - camera_pos;
-    float camera_depth = dot(relative_pos, forward);
+    // Position is measured in output pixels; X grows right, Y grows up.
+    p.x += width * 0.5 + position_x + camera_pan_x;
+    p.y += height * 0.5 + position_y + camera_pan_y;
+    p.z += position_z;
 
-    // The OBJ loader normalizes the model's largest dimension to 2 units.
-    // With the existing 180-unit model scale, 720 leaves a safe depth margin.
-    // Retain a final guard for unusual transforms or malformed geometry.
-    camera_depth = max(camera_depth, 1.0);
-
-    // Orthographic projection: depth affects visibility, but never X/Y size.
-    // This keeps the model's proportions constant while orbiting the camera;
-    // near parts no longer grow relative to far parts.
-    // 0.5 preserves the previous framing at the reference camera distance
-    // (720 units, where the old perspective factor was 360 / 720).
-    float2 projected = float2(dot(relative_pos, right), dot(relative_pos, up));
-    projected *= 0.5 * max(camera_zoom, 0.001);
-    projected += float2(width * 0.5 + camera_pan_x, height * 0.5 + camera_pan_y);
-    float3 camera_projected = float3(projected, camera_distance - camera_depth);
-    o.pos = mul(float4(camera_projected, 1.0), ViewProj);
+    o.pos = mul(float4(p, 1.0), ViewProj);
     o.uv = float2(v.uv.x, 1.0 - v.uv.y);
 
-    // Normals follow model rotation only, then enter camera space.
+    // Rotate normals as well, so lighting follows the transformed model.
     float3 n = v.normal;
     n = float3(n.x, n.y * cx - n.z * sx, n.y * sx + n.z * cx);
     n = float3(n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy);
     n = float3(n.x * cz - n.y * sz, n.x * sz + n.y * cz, n.z);
-    o.normal = normalize(float3(dot(n, right), dot(n, up), dot(n, forward)));
+    n = float3(n.x, n.y * coxc - n.z * cox, n.y * cox + n.z * coxc);
+    n = float3(n.x * coyc + n.z * coy, n.y, -n.x * coy + n.z * coyc);
+    o.normal = n;
 
-    // Directional light stays fixed in world space during camera movement.
-    float3 world_light = normalize(float3(-0.4, 0.7, -0.6));
-    o.light_dir = normalize(float3(dot(world_light, right),
-                                   dot(world_light, up),
-                                   dot(world_light, forward)));
     return o;
 }
 float DistributionGGX(float NdotH, float a)
@@ -147,7 +133,7 @@ float4 PSModel(ModelOutput v) : TARGET {
 
     float3 N = normalize(v.normal);
     float3 V = normalize(float3(0.0, 0.0, 1.0));
-    float3 L = normalize(v.light_dir);
+    float3 L = normalize(float3(-0.4, 0.7, -0.6));
     float3 H = normalize(V + L);
     float NdotL = saturate(dot(N, L));
     float NdotV = max(saturate(dot(N, V)), 0.001);
