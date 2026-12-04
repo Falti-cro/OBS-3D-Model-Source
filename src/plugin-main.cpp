@@ -25,6 +25,12 @@ struct ModelSource {
     gs_eparam_t *param_scale_x = nullptr;
     gs_eparam_t *param_scale_y = nullptr;
     gs_eparam_t *param_scale_z = nullptr;
+    gs_eparam_t *param_position_x = nullptr;
+    gs_eparam_t *param_position_y = nullptr;
+    gs_eparam_t *param_position_z = nullptr;
+    gs_eparam_t *param_rotation_x = nullptr;
+    gs_eparam_t *param_rotation_y = nullptr;
+    gs_eparam_t *param_rotation_z = nullptr;
     gs_vertbuffer_t *vertex_buffer = nullptr;
     gs_texrender_t *target = nullptr;
     gs_stagesurf_t *readback = nullptr;
@@ -200,8 +206,16 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_scale_x = gs_effect_get_param_by_name(data->effect, "scale_x");
         data->param_scale_y = gs_effect_get_param_by_name(data->effect, "scale_y");
         data->param_scale_z = gs_effect_get_param_by_name(data->effect, "scale_z");
+        data->param_position_x = gs_effect_get_param_by_name(data->effect, "position_x");
+        data->param_position_y = gs_effect_get_param_by_name(data->effect, "position_y");
+        data->param_position_z = gs_effect_get_param_by_name(data->effect, "position_z");
+        data->param_rotation_x = gs_effect_get_param_by_name(data->effect, "rotation_x");
+        data->param_rotation_y = gs_effect_get_param_by_name(data->effect, "rotation_y");
+        data->param_rotation_z = gs_effect_get_param_by_name(data->effect, "rotation_z");
         if (!data->param_target_tex || !data->param_width || !data->param_height ||
-            !data->param_scale_x || !data->param_scale_y || !data->param_scale_z) {
+            !data->param_scale_x || !data->param_scale_y || !data->param_scale_z ||
+            !data->param_position_x || !data->param_position_y || !data->param_position_z ||
+            !data->param_rotation_x || !data->param_rotation_y || !data->param_rotation_z) {
             blog(LOG_ERROR, "[3D Model Source] Required model.effect parameters are missing.");
         } else {
             blog(LOG_INFO, "[3D Model Source] Lua-reference renderer initialized (Custom1 + Draw techniques).");
@@ -229,9 +243,16 @@ void source_update(void *opaque, obs_data_t *settings)
     const char *path = obs_data_get_string(settings, "obj_path");
     const std::string new_path = path ? path : "";
     const bool path_changed = new_path != data->path;
+    const uint32_t new_width = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "width")));
+    const uint32_t new_height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
+    const uint32_t old_width = data->width;
+    const uint32_t old_height = data->height;
     data->path = new_path;
-    data->width = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "width")));
-    data->height = static_cast<uint32_t>(std::max<int64_t>(16, obs_data_get_int(settings, "height")));
+    data->width = new_width;
+    data->height = new_height;
+    const float old_position[3] = {data->position[0], data->position[1], data->position[2]};
+    const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
+    const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -240,6 +261,37 @@ void source_update(void *opaque, obs_data_t *settings)
         data->rotation[i] = static_cast<float>(obs_data_get_double(settings, r));
         data->scale[i] = static_cast<float>(obs_data_get_double(settings, sc));
         if (std::abs(data->scale[i]) < 0.001f) data->scale[i] = 0.001f;
+    }
+
+    bool transform_changed = false;
+    const char *axis[] = {"X", "Y", "Z"};
+    for (int i = 0; i < 3; ++i) {
+        if (old_position[i] != data->position[i]) {
+            blog(LOG_INFO, "[3D Model Source] Parameter changed: Position %s: %.4f -> %.4f px.",
+                 axis[i], old_position[i], data->position[i]);
+            transform_changed = true;
+        }
+        if (old_rotation[i] != data->rotation[i]) {
+            blog(LOG_INFO, "[3D Model Source] Parameter changed: Rotation %s: %.4f -> %.4f degrees.",
+                 axis[i], old_rotation[i], data->rotation[i]);
+            transform_changed = true;
+        }
+        if (old_scale[i] != data->scale[i]) {
+            blog(LOG_INFO, "[3D Model Source] Parameter changed: Scale %s: %.4f -> %.4f.",
+                 axis[i], old_scale[i], data->scale[i]);
+            transform_changed = true;
+        }
+    }
+    if (old_width != data->width || old_height != data->height) {
+        blog(LOG_INFO, "[3D Model Source] Parameter changed: Output size %ux%u -> %ux%u.",
+             old_width, old_height, data->width, data->height);
+    }
+    if (transform_changed) {
+        blog(LOG_INFO,
+             "[3D Model Source] Active transform: position=(%.4f, %.4f, %.4f) px, rotation=(%.4f, %.4f, %.4f) deg, scale=(%.4f, %.4f, %.4f).",
+             data->position[0], data->position[1], data->position[2],
+             data->rotation[0], data->rotation[1], data->rotation[2],
+             data->scale[0], data->scale[1], data->scale[2]);
     }
     if (path_changed) {
         blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
@@ -288,6 +340,13 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_scale_x, 180.0f * data->scale[0]);
     gs_effect_set_float(data->param_scale_y, 180.0f * data->scale[1]);
     gs_effect_set_float(data->param_scale_z, 180.0f * data->scale[2]);
+    gs_effect_set_float(data->param_position_x, data->position[0]);
+    gs_effect_set_float(data->param_position_y, data->position[1]);
+    gs_effect_set_float(data->param_position_z, data->position[2]);
+    const float radians = 0.01745329251994329577f;
+    gs_effect_set_float(data->param_rotation_x, data->rotation[0] * radians);
+    gs_effect_set_float(data->param_rotation_y, data->rotation[1] * radians);
+    gs_effect_set_float(data->param_rotation_z, data->rotation[2] * radians);
 
     bool model_pass = false;
     while (gs_effect_loop(data->effect, "Custom1")) {
