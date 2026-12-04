@@ -369,7 +369,7 @@ void source_render(void *opaque, gs_effect_t *)
     // The model pass uses back-face culling. The screen-space sprite has its
     // own winding and must not inherit that state, or the whole quad can be
     // culled on backends whose projection flips the screen-space orientation.
-    gs_set_cull_mode(GS_NONE);
+    gs_set_cull_mode(GS_NEITHER);
 
     // Match the Lua source's own Draw pass; no OBS default-effect wrapper.
     gs_effect_set_texture(data->param_target_tex, texture);
