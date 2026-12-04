@@ -705,6 +705,8 @@ void source_update(void *opaque, obs_data_t *settings)
     data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
     data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
     if (data->camera_zoom <= 0.0f) data->camera_zoom = 1.0f;
+    data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
+    data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     data->camera_fov = static_cast<float>(obs_data_get_double(settings, "camera_fov"));
     if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 53.13f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
