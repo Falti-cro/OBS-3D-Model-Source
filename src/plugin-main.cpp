@@ -1094,44 +1094,52 @@ obs_properties_t *source_properties(void *)
 {
     obs_properties_t *props = obs_properties_create();
 
-    // File selection is independent and stays at the very top of the properties.
-    obs_properties_add_path(props, "obj_path", "OBJ file", OBS_PATH_FILE,
+    // File paths use short labels; OBS places each path editor beside its label.
+    obs_properties_add_path(props, "obj_path", "OBJ", OBS_PATH_FILE,
                             "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
-    obs_properties_add_path(props, "environment_path", "Environment Map (equirectangular)", OBS_PATH_FILE,
+    obs_properties_add_path(props, "environment_path", "Env Map", OBS_PATH_FILE,
                             "Image files (*.png *.jpg *.jpeg *.bmp);;All files (*.*)", nullptr);
 
-    // Object section: transforms are deliberately presented in the requested order.
-    obs_properties_t *object = obs_properties_create();
+    // Object controls are split into subgroups to create clear visual spacing.
     const char *axes[] = {"X", "Y", "Z"};
     const char *rot[] = {"rotation_x", "rotation_y", "rotation_z"};
     const char *scale[] = {"scale_x", "scale_y", "scale_z"};
     const char *pos[] = {"position_x", "position_y", "position_z"};
     const char *autorotate_enabled[] = {"autorotate_x", "autorotate_y", "autorotate_z"};
     const char *autorotate_speed[] = {"autorotate_speed_x", "autorotate_speed_y", "autorotate_speed_z"};
+
+    obs_properties_t *object = obs_properties_create();
+    obs_properties_t *rotation_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
-        const std::string label = std::string("Rotation ") + axes[i] + " (degrees)";
-        obs_properties_add_float_slider(object, rot[i], label.c_str(), 0.0, 359.0, 1.0);
+        const std::string label = std::string("Rotation ") + axes[i];
+        obs_properties_add_float_slider(rotation_group, rot[i], label.c_str(), 0.0, 359.0, 1.0);
         const std::string auto_label = std::string("Autorotate ") + axes[i];
-        obs_properties_add_bool(object, autorotate_enabled[i], auto_label.c_str());
-        const std::string speed_label = std::string("Rotation ") + axes[i] + " (RPM)";
-        obs_properties_add_float(object, autorotate_speed[i], speed_label.c_str(), -60.0, 60.0, 0.1);
+        obs_properties_add_bool(rotation_group, autorotate_enabled[i], auto_label.c_str());
+        obs_properties_add_float_slider(rotation_group, autorotate_speed[i], "RPM", -60.0, 60.0, 0.1);
     }
+    obs_properties_add_group(object, "rotation_group", "Rotation", OBS_GROUP_NORMAL, rotation_group);
+
+    obs_properties_t *scale_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
         const std::string label = std::string("Scale ") + axes[i];
-        obs_properties_add_float(object, scale[i], label.c_str(), 0.001, 1000.0, 0.01);
+        obs_properties_add_float_slider(scale_group, scale[i], label.c_str(), 0.01, 10.0, 0.01);
     }
+    obs_properties_add_group(object, "scale_group", "Scale", OBS_GROUP_NORMAL, scale_group);
+
+    obs_properties_t *position_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
         const std::string label = std::string("Position ") + axes[i];
-        obs_properties_add_float(object, pos[i], label.c_str(), -100.0, 100.0, 0.01);
+        obs_properties_add_float_slider(position_group, pos[i], label.c_str(), -100.0, 100.0, 0.1);
     }
+    obs_properties_add_group(object, "position_group", "Position", OBS_GROUP_NORMAL, position_group);
     obs_properties_add_group(props, "object_section", "Object", OBS_GROUP_NORMAL, object);
 
-    // Lighting section: normalized direction vector and independent light levels.
+    // Lighting: put the main intensity first, followed by light direction.
     obs_properties_t *lighting = obs_properties_create();
+    obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 3.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_x", "Main Light Direction X", -1.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_y", "Main Light Direction Y", -1.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_z", "Main Light Direction Z", -1.0, 1.0, 0.01);
-    obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 3.0, 0.01);
     obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Reflection Intensity", 0.0, 5.0, 0.01);
@@ -1157,7 +1165,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "position_x", 0.0);
     obs_data_set_default_double(settings, "position_y", 0.0);
     obs_data_set_default_double(settings, "position_z", 0.0);
-    obs_data_set_default_double(settings, "rotation_x", 0.0);
+    obs_data_set_default_double(settings, "rotation_x", 180.0);
     obs_data_set_default_double(settings, "rotation_y", 0.0);
     obs_data_set_default_double(settings, "rotation_z", 0.0);
     obs_data_set_default_bool(settings, "autorotate_x", false);
@@ -1171,7 +1179,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "scale_z", 1.0);
     obs_data_set_default_double(settings, "camera_orbit_x", 0.0);
     obs_data_set_default_double(settings, "camera_orbit_y", 0.0);
-    obs_data_set_default_double(settings, "camera_zoom", 1.0);
+    obs_data_set_default_double(settings, "camera_zoom", 2.0);
     obs_data_set_default_double(settings, "camera_height", 0.0);
     obs_data_set_default_double(settings, "camera_tilt", 0.0);
     obs_data_set_default_double(settings, "camera_fov", 53.13);
