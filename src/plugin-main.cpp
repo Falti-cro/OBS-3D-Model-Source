@@ -1335,13 +1335,6 @@ void draw_perspective_guides(ModelSource *data)
     gs_effect_set_vec4(color_param, &cyan);
     for (int axis = 0; axis < 3; ++axis) {
         if (!data->guide_axis_enabled[axis]) continue;
-        const auto direction = transform_direction(axis);
-        const bool finite_vanishing_point = std::abs(direction[2]) > 1.0e-5f;
-        const float vanishing_x = finite_vanishing_point
-            ? center_x + focal * direction[0] / direction[2] : center_x;
-        const float vanishing_y = finite_vanishing_point
-            ? center_y + focal * direction[1] / direction[2] : center_y;
-
         for (int side_a = 0; side_a < 2; ++side_a) {
             for (int side_b = 0; side_b < 2; ++side_b) {
                 std::array<float, 3> a = data->model_bounds_min;
@@ -1358,28 +1351,26 @@ void draw_perspective_guides(ModelSource *data)
                 float ax, ay, bx, by;
                 project(a, ax, ay);
                 project(b, bx, by);
+                // Use the actual projected endpoints of this particular
+                // bounding-box edge. This preserves the four distinct
+                // projected corner lines instead of reconstructing their
+                // direction from a separately calculated vanishing point.
                 float dx = bx - ax;
                 float dy = by - ay;
-                float length = std::sqrt(dx*dx + dy*dy);
+                const float length = std::sqrt(dx*dx + dy*dy);
                 if (length < 0.5f) continue;
                 dx /= length;
                 dy /= length;
 
-                // Align the corner guide to the exact shared axis vanishing
-                // point. Use the projected endpoint as its anchor.
-                if (finite_vanishing_point) {
-                    const float vx = vanishing_x - ax;
-                    const float vy = vanishing_y - ay;
-                    const float vl = std::sqrt(vx*vx + vy*vy);
-                    if (vl > 0.5f) { dx = vx / vl; dy = vy / vl; }
-                }
                 constexpr float extension = 5000.0f;
                 const float nx = -dy;
                 const float ny = dx;
-                const float x1 = ax - dx * extension;
-                const float y1 = ay - dy * extension;
-                const float x2 = ax + dx * extension;
-                const float y2 = ay + dy * extension;
+                const float anchor_x = (ax + bx) * 0.5f;
+                const float anchor_y = (ay + by) * 0.5f;
+                const float x1 = anchor_x - dx * extension;
+                const float y1 = anchor_y - dy * extension;
+                const float x2 = anchor_x + dx * extension;
+                const float y2 = anchor_y + dy * extension;
 
                 // Nine parallel one-pixel strokes make each box-edge guide
                 // three times thicker than the existing three-pixel guides.
