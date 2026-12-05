@@ -8,6 +8,8 @@
 #include <QWidget>
 #include <QKeyEvent>
 #include <QSlider>
+#include <QPainter>
+#include <QTimer>
 
 #include <algorithm>
 #include <atomic>
@@ -139,6 +141,130 @@ struct ModelSource {
     matrix4 last_caller_matrix{};
     obs_data_t *undo_snapshot = nullptr;
 };
+
+// Properties-only overlay: it visualizes the shader's directional-light
+// vector and is deliberately separate from source_render().
+class LightDirectionOverlay final : public QWidget {
+public:
+    LightDirectionOverlay(ModelSource *source, QWidget *parent)
+        : QWidget(parent), source_(source)
+    {
+        setObjectName(QStringLiteral("3dModelLightDirectionOverlay"));
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setFixedSize(148, 148);
+        auto *timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this]() {
+            if (parentWidget())
+                move(std::max(12, parentWidget()->width() - width() - 12), 12);
+            update();
+        });
+        timer->start(33);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!source_) return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(24, 27, 31, 218));
+        p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 13, 13);
+
+        const QPointF sun(111.0, 31.0);
+        p.setPen(QPen(QColor(245, 245, 245, 210), 2.0));
+        for (int i = 0; i < 8; ++i) {
+            const double a = i * 3.14159265358979323846 / 4.0;
+            const QPointF d(std::cos(a), std::sin(a));
+            p.drawLine(sun + d * 23.0, sun + d * 30.0);
+        }
+        p.setPen(QPen(QColor(30, 30, 30), 1.2));
+        p.setBrush(QColor(238, 240, 242));
+        p.drawEllipse(sun, 17.0, 17.0);
+
+        // Project the real XYZ ray direction into a compact isometric view.
+        const double x = source_->light_direction[0];
+        const double y = source_->light_direction[1];
+        const double z = source_->light_direction[2];
+        double dx = x - z * 0.65;
+        double dy = -y + z * 0.35;
+        const double length = std::sqrt(dx * dx + dy * dy);
+        if (length > 0.0001) { dx /= length; dy /= length; }
+        else { dx = -0.65; dy = 0.76; }
+
+        const QPointF tip = sun + QPointF(dx, dy) * 67.0;
+        const QPointF tail = sun + QPointF(dx, dy) * 21.0;
+        p.setPen(QPen(QColor(255, 195, 24), 8.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(tail, tip);
+        const QPointF perp(-dy, dx);
+        QPolygonF head;
+        head << tip << tip - QPointF(dx, dy) * 22.0 + perp * 11.0
+             << tip - QPointF(dx, dy) * 22.0 - perp * 11.0;
+        p.setPen(QPen(QColor(170, 119, 0), 1.0));
+        p.setBrush(QColor(255, 205, 35));
+        p.drawPolygon(head);
+
+        const QPointF origin(66.0, 112.0);
+        p.setPen(QPen(QColor(95, 95, 95, 180), 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QRectF(20.0, 91.0, 92.0, 39.0));
+        auto axis = [&p, origin](QPointF end, QColor color, const QString &label) {
+            p.setPen(QPen(color, 4.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(origin, end);
+            p.setPen(Qt::NoPen);
+            p.setBrush(color);
+            const QPointF d = end - origin;
+            const double len = std::sqrt(d.x() * d.x() + d.y() * d.y());
+            const QPointF u = d / std::max(len, 0.001);
+            const QPointF n(-u.y(), u.x());
+            QPolygonF arrow;
+            arrow << end << end - u * 10.0 + n * 5.0 << end - u * 10.0 - n * 5.0;
+            p.drawPolygon(arrow);
+            p.setPen(QPen(color, 1.0));
+            p.drawText(end + QPointF(u.x() * 5.0 - 4.0, u.y() * 5.0 - 3.0), label);
+        };
+        axis(QPointF(105.0, 124.0), QColor(245, 65, 55), QStringLiteral("X"));
+        axis(QPointF(66.0, 76.0), QColor(70, 220, 80), QStringLiteral("Y"));
+        axis(QPointF(30.0, 130.0), QColor(55, 125, 255), QStringLiteral("Z"));
+        p.setPen(QPen(QColor(25, 25, 25), 1.0));
+        p.setBrush(QColor(220, 224, 228));
+        p.drawEllipse(origin, 5.0, 5.0);
+    }
+
+private:
+    ModelSource *source_ = nullptr;
+};
+
+void install_light_direction_overlay(ModelSource *source)
+{
+    if (!source || !QApplication::instance()) return;
+    QTimer::singleShot(0, QApplication::instance(), [source]() {
+        QWidget *dialog = nullptr;
+        for (QWidget *candidate : QApplication::topLevelWidgets()) {
+            if (std::strcmp(candidate->metaObject()->className(), "OBSBasicProperties") != 0)
+                continue;
+            if (candidate->windowTitle().contains(
+                    QString::fromUtf8(source->source_name.c_str()), Qt::CaseSensitive)) {
+                dialog = candidate;
+                break;
+            }
+        }
+        if (!dialog) return;
+        const auto children = dialog->findChildren<QWidget *>();
+        for (QWidget *display : children) {
+            if (std::strcmp(display->metaObject()->className(), "OBSQTDisplay") != 0)
+                continue;
+            auto *overlay = display->findChild<LightDirectionOverlay *>(
+                QStringLiteral("3dModelLightDirectionOverlay"));
+            if (!overlay) overlay = new LightDirectionOverlay(source, display);
+            overlay->show();
+            overlay->raise();
+            return;
+        }
+    });
+}
 
 struct SettingsHistoryEntry {
     std::string source_name;
@@ -1449,6 +1575,7 @@ void source_render(void *opaque, gs_effect_t *)
 obs_properties_t *source_properties(void *opaque)
 {
     auto *data = static_cast<ModelSource *>(opaque);
+    install_light_direction_overlay(data);
     obs_properties_t *props = obs_properties_create();
 
     // File paths use short labels; OBS places each path editor beside its label.
@@ -1514,7 +1641,7 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(camera, "camera_zoom", "Zoom", 0.10, 5.0, 0.01);
     obs_properties_add_float_slider(camera, "camera_height", "Camera Height", -500.0, 500.0, 1.0);
     obs_properties_add_float_slider(camera, "camera_tilt", "Camera Tilt (degrees)", -90.0, 90.0, 0.5);
-    obs_properties_add_float_slider(camera, "camera_fov", "Perspective Field of View", 20.0, 100.0, 0.1);
+    obs_properties_add_float_slider(camera, "camera_fov", "Field of View (°)", 20.0, 100.0, 0.1);
     obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
     obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
     obs_properties_add_group(props, "camera_section", "Camera", OBS_GROUP_NORMAL, camera);
