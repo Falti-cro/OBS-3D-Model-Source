@@ -1821,9 +1821,6 @@ void source_update(void *opaque, obs_data_t *settings)
     data->guide_axis_enabled[0] = obs_data_get_bool(settings, "guide_axis_x");
     data->guide_axis_enabled[1] = obs_data_get_bool(settings, "guide_axis_y");
     data->guide_axis_enabled[2] = obs_data_get_bool(settings, "guide_axis_z");
-    data->dimension_axis_enabled[0] = obs_data_get_bool(settings, "dimension_axis_x");
-    data->dimension_axis_enabled[1] = obs_data_get_bool(settings, "dimension_axis_y");
-    data->dimension_axis_enabled[2] = obs_data_get_bool(settings, "dimension_axis_z");
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
