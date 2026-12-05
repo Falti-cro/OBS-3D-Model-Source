@@ -2080,9 +2080,11 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_light_intensity, data->light_intensity);
     // Convert the point light from model-local coordinates into the same
     // camera-space coordinates used by VSModel.
-    float plx = data->point_light_position[0] * data->scale[0];
-    float ply = data->point_light_position[1] * data->scale[1];
-    float plz = data->point_light_position[2] * data->scale[2];
+    // OBJ vertices are scaled by 180 in VSModel; the point-light
+    // coordinates must use the identical model-space scale.
+    float plx = data->point_light_position[0] * 180.0f * data->scale[0];
+    float ply = data->point_light_position[1] * 180.0f * data->scale[1];
+    float plz = data->point_light_position[2] * 180.0f * data->scale[2];
     auto rotate_point = [&](float &x, float &y, float &z, float angle, int axis) {
         const float sn = std::sin(angle), cs = std::cos(angle);
         if (axis == 0) { const float ny = y * cs - z * sn; z = y * sn + z * cs; y = ny; }
