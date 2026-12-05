@@ -1111,6 +1111,13 @@ obs_properties_t *source_properties(void *)
     obs_properties_t *object = obs_properties_create();
     obs_properties_t *rotation_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
+        // Add a small visual separator before Y and Z without introducing
+        // another Qt widget or changing the native OBS property controls.
+        if (i > 0) {
+            const char *spacer_name = i == 1 ? "rotation_axis_gap_y" : "rotation_axis_gap_z";
+            obs_properties_add_text(rotation_group, spacer_name, "\u00a0", OBS_TEXT_INFO);
+        }
+
         // Per axis: angle slider, autorotate switch, then numeric RPM input.
         const std::string rotation_label = std::string("Rotation ") + axes[i];
         obs_properties_add_float_slider(rotation_group, rot[i], rotation_label.c_str(), 0.0, 359.0, 1.0);
