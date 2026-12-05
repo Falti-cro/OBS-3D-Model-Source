@@ -277,7 +277,7 @@ float4 PSModel(ModelOutput v) : TARGET {
     float3 pointSpecular = (pointD * pointG * pointF) /
         max(4.0 * NdotV * max(pointNdotL, 0.001), 0.001);
     pointSpecular *= specularEnabled ? max(specular_intensity, 0.0) : 0.0;
-    float pointFalloff = 1.0 / (1.0 + max(point_light_attenuation, 0.0) * pointDistance * pointDistance);
+    float pointFalloff = 1.0 / (1.0 + max(point_light_attenuation, 0.0) * 0.00001 * pointDistance * pointDistance);
     float3 pointDirect = (diffuseWeight * base_color.rgb / 3.14159265 + pointSpecular) *
         pointNdotL * max(point_light_intensity, 0.0) * pointFalloff * point_light_color.rgb;
     direct += pointDirect;
