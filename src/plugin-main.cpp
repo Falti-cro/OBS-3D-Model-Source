@@ -96,6 +96,12 @@ struct ModelSource {
     gs_eparam_t *param_light_y = nullptr;
     gs_eparam_t *param_light_z = nullptr;
     gs_eparam_t *param_light_intensity = nullptr;
+    gs_eparam_t *param_point_light_x = nullptr;
+    gs_eparam_t *param_point_light_y = nullptr;
+    gs_eparam_t *param_point_light_z = nullptr;
+    gs_eparam_t *param_point_light_intensity = nullptr;
+    gs_eparam_t *param_point_light_attenuation = nullptr;
+    gs_eparam_t *param_point_light_color = nullptr;
     gs_eparam_t *param_ambient_intensity = nullptr;
     gs_eparam_t *param_specular_intensity = nullptr;
     gs_eparam_t *param_environment_tex = nullptr;
@@ -167,6 +173,11 @@ struct ModelSource {
     float camera_pan_y = 0.0f;
     float light_direction[3] = {-0.4f, 0.7f, 0.4f};
     float light_intensity = 2.7f;
+    bool point_light_enabled = false;
+    float point_light_position[3] = {0.0f, 2.0f, 0.0f};
+    float point_light_intensity = 4.0f;
+    float point_light_attenuation = 0.0005f;
+    uint32_t point_light_color = 0xFFC040;
     float ambient_intensity = 0.4f;
     float specular_intensity = 1.0f;
     bool force_lighting = false;
@@ -1607,6 +1618,13 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->light_direction[1] = static_cast<float>(obs_data_get_double(settings, "light_y"));
     data->light_direction[2] = static_cast<float>(obs_data_get_double(settings, "light_z"));
     data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
+    data->point_light_enabled = obs_data_get_bool(settings, "point_light_enabled");
+    data->point_light_position[0] = static_cast<float>(obs_data_get_double(settings, "point_light_x"));
+    data->point_light_position[1] = static_cast<float>(obs_data_get_double(settings, "point_light_y"));
+    data->point_light_position[2] = static_cast<float>(obs_data_get_double(settings, "point_light_z"));
+    data->point_light_intensity = static_cast<float>(obs_data_get_double(settings, "point_light_intensity"));
+    data->point_light_attenuation = static_cast<float>(obs_data_get_double(settings, "point_light_attenuation"));
+    data->point_light_color = static_cast<uint32_t>(obs_data_get_int(settings, "point_light_color"));
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
     data->force_lighting = obs_data_get_bool(settings, "force_lighting");
@@ -1678,6 +1696,12 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_light_y = gs_effect_get_param_by_name(data->effect, "light_y");
         data->param_light_z = gs_effect_get_param_by_name(data->effect, "light_z");
         data->param_light_intensity = gs_effect_get_param_by_name(data->effect, "light_intensity");
+        data->param_point_light_x = gs_effect_get_param_by_name(data->effect, "point_light_view_x");
+        data->param_point_light_y = gs_effect_get_param_by_name(data->effect, "point_light_view_y");
+        data->param_point_light_z = gs_effect_get_param_by_name(data->effect, "point_light_view_z");
+        data->param_point_light_intensity = gs_effect_get_param_by_name(data->effect, "point_light_intensity");
+        data->param_point_light_attenuation = gs_effect_get_param_by_name(data->effect, "point_light_attenuation");
+        data->param_point_light_color = gs_effect_get_param_by_name(data->effect, "point_light_color");
         data->param_ambient_intensity = gs_effect_get_param_by_name(data->effect, "ambient_intensity");
         data->param_specular_intensity = gs_effect_get_param_by_name(data->effect, "specular_intensity");
         data->param_environment_tex = gs_effect_get_param_by_name(data->effect, "environment_tex");
@@ -1803,6 +1827,13 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "light_y", 0.7);
         obs_data_set_double(settings, "light_z", 0.4);
         obs_data_set_double(settings, "light_intensity", 2.7);
+        obs_data_set_bool(settings, "point_light_enabled", false);
+        obs_data_set_double(settings, "point_light_x", 0.0);
+        obs_data_set_double(settings, "point_light_y", 2.0);
+        obs_data_set_double(settings, "point_light_z", 0.0);
+        obs_data_set_double(settings, "point_light_intensity", 4.0);
+        obs_data_set_double(settings, "point_light_attenuation", 0.0005);
+        obs_data_set_int(settings, "point_light_color", 0xFFC040);
         obs_data_set_double(settings, "ambient_intensity", 0.4);
         obs_data_set_double(settings, "specular_intensity", 1.0);
         obs_data_set_bool(settings, "force_lighting", false);
@@ -1860,6 +1891,13 @@ void source_update(void *opaque, obs_data_t *settings)
     data->light_direction[1] = static_cast<float>(obs_data_get_double(settings, "light_y"));
     data->light_direction[2] = static_cast<float>(obs_data_get_double(settings, "light_z"));
     data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
+    data->point_light_enabled = obs_data_get_bool(settings, "point_light_enabled");
+    data->point_light_position[0] = static_cast<float>(obs_data_get_double(settings, "point_light_x"));
+    data->point_light_position[1] = static_cast<float>(obs_data_get_double(settings, "point_light_y"));
+    data->point_light_position[2] = static_cast<float>(obs_data_get_double(settings, "point_light_z"));
+    data->point_light_intensity = static_cast<float>(obs_data_get_double(settings, "point_light_intensity"));
+    data->point_light_attenuation = static_cast<float>(obs_data_get_double(settings, "point_light_attenuation"));
+    data->point_light_color = static_cast<uint32_t>(obs_data_get_int(settings, "point_light_color"));
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
     data->guide_axis_enabled[0] = obs_data_get_bool(settings, "guide_axis_x");
@@ -2040,6 +2078,39 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_light_y, data->light_direction[1]);
     gs_effect_set_float(data->param_light_z, data->light_direction[2]);
     gs_effect_set_float(data->param_light_intensity, data->light_intensity);
+    // Convert the point light from model-local coordinates into the same
+    // camera-space coordinates used by VSModel.
+    float plx = data->point_light_position[0] * 180.0f * data->scale[0];
+    float ply = data->point_light_position[1] * 180.0f * data->scale[1];
+    float plz = data->point_light_position[2] * 180.0f * data->scale[2];
+    auto rotate_point = [&](float &x, float &y, float &z, float angle, int axis) {
+        const float sn = std::sin(angle), cs = std::cos(angle);
+        if (axis == 0) { const float ny = y * cs - z * sn; z = y * sn + z * cs; y = ny; }
+        else if (axis == 1) { const float nx = x * cs + z * sn; z = -x * sn + z * cs; x = nx; }
+        else { const float nx = x * cs - y * sn; y = x * sn + y * cs; x = nx; }
+    };
+    const float point_radians = 0.01745329251994329577f;
+    rotate_point(plx, ply, plz, data->rotation[0] * point_radians, 0);
+    rotate_point(plx, ply, plz, data->rotation[1] * point_radians, 1);
+    rotate_point(plx, ply, plz, data->rotation[2] * point_radians, 2);
+    rotate_point(plx, ply, plz, data->camera_orbit_x * point_radians, 0);
+    rotate_point(plx, ply, plz, data->camera_orbit_y * point_radians, 1);
+    rotate_point(plx, ply, plz, data->camera_tilt * point_radians, 0);
+    ply -= data->camera_height;
+    plx *= data->camera_zoom; ply *= data->camera_zoom;
+    plz = plz * data->camera_zoom + data->position[2];
+    gs_effect_set_float(data->param_point_light_x, plx);
+    gs_effect_set_float(data->param_point_light_y, ply);
+    gs_effect_set_float(data->param_point_light_z, plz);
+    gs_effect_set_float(data->param_point_light_intensity,
+                        data->point_light_enabled ? data->point_light_intensity : 0.0f);
+    gs_effect_set_float(data->param_point_light_attenuation, data->point_light_attenuation);
+    vec4 point_color;
+    vec4_set(&point_color,
+             ((data->point_light_color >> 16) & 0xFF) / 255.0f,
+             ((data->point_light_color >> 8) & 0xFF) / 255.0f,
+             (data->point_light_color & 0xFF) / 255.0f, 1.0f);
+    gs_effect_set_vec4(data->param_point_light_color, &point_color);
     gs_effect_set_float(data->param_ambient_intensity, data->ambient_intensity);
     gs_effect_set_float(data->param_specular_intensity, data->specular_intensity);
     gs_effect_set_float(data->param_force_lighting, data->force_lighting ? 1.0f : 0.0f);
@@ -2089,6 +2160,35 @@ void source_render(void *opaque, gs_effect_t *)
         }
     }
     draw_perspective_guides(data);
+    if (data->point_light_enabled) {
+        const float focal = (static_cast<float>(data->height) * 0.5f) /
+            std::max(std::tan(data->camera_fov * 0.00872664625997f), 0.0001f);
+        const float view_depth = std::max(focal + plz, focal * 0.1f);
+        const float screen_x = data->width * 0.5f + data->position[0] + data->camera_pan_x + plx * focal / view_depth;
+        const float screen_y = data->height * 0.5f + data->position[1] + data->camera_pan_y + ply * focal / view_depth;
+        gs_enable_depth_test(false);
+        gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        gs_eparam_t *solid_color = solid ? gs_effect_get_param_by_name(solid, "color") : nullptr;
+        if (solid && solid_color) {
+            vec4 bulb;
+            vec4_set(&bulb, 1.0f, 0.78f, 0.12f, 1.0f);
+            while (gs_effect_loop(solid, "Solid")) {
+                gs_effect_set_vec4(solid_color, &bulb);
+                gs_render_start(true);
+                constexpr int segments = 20;
+                for (int i = 0; i < segments; ++i) {
+                    const float a0 = 6.28318530718f * i / segments;
+                    const float a1 = 6.28318530718f * (i + 1) / segments;
+                    gs_vertex2f(screen_x + std::cos(a0) * 8.0f, screen_y + std::sin(a0) * 8.0f);
+                    gs_vertex2f(screen_x + std::cos(a1) * 8.0f, screen_y + std::sin(a1) * 8.0f);
+                    gs_vertex2f(screen_x + std::cos(a0) * 13.0f, screen_y + std::sin(a0) * 13.0f);
+                    gs_vertex2f(screen_x + std::cos(a1) * 13.0f, screen_y + std::sin(a1) * 13.0f);
+                }
+                gs_render_stop(GS_LINES);
+            }
+        }
+        gs_enable_depth_test(true);
+    }
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
@@ -2294,6 +2394,17 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Reflection Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_group(props, "lighting_section", "Lighting", OBS_GROUP_NORMAL, lighting);
 
+    // Independent omnidirectional point light.
+    obs_properties_t *point_light = obs_properties_create();
+    obs_properties_add_bool(point_light, "point_light_enabled", "Enable Point Light");
+    obs_properties_add_float_slider(point_light, "point_light_x", "Position X", -10.0, 10.0, 0.01);
+    obs_properties_add_float_slider(point_light, "point_light_y", "Position Y", -10.0, 10.0, 0.01);
+    obs_properties_add_float_slider(point_light, "point_light_z", "Position Z", -10.0, 10.0, 0.01);
+    obs_properties_add_float_slider(point_light, "point_light_intensity", "Intensity", 0.0, 30.0, 0.1);
+    obs_properties_add_float_slider(point_light, "point_light_attenuation", "Attenuation", 0.0, 0.01, 0.0001);
+    obs_properties_add_color(point_light, "point_light_color", "Color");
+    obs_properties_add_group(props, "point_light_section", "Point Light", OBS_GROUP_NORMAL, point_light);
+
     return props;
 }
 
@@ -2329,6 +2440,13 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "light_y", 0.7);
     obs_data_set_default_double(settings, "light_z", 0.4);
     obs_data_set_default_double(settings, "light_intensity", 2.7);
+    obs_data_set_default_bool(settings, "point_light_enabled", false);
+    obs_data_set_default_double(settings, "point_light_x", 0.0);
+    obs_data_set_default_double(settings, "point_light_y", 2.0);
+    obs_data_set_default_double(settings, "point_light_z", 0.0);
+    obs_data_set_default_double(settings, "point_light_intensity", 4.0);
+    obs_data_set_default_double(settings, "point_light_attenuation", 0.0005);
+    obs_data_set_default_int(settings, "point_light_color", 0xFFC040);
     obs_data_set_default_double(settings, "ambient_intensity", 0.4);
     obs_data_set_default_double(settings, "specular_intensity", 1.0);
     obs_data_set_default_bool(settings, "force_lighting", false);
