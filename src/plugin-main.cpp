@@ -303,14 +303,35 @@ protected:
             painter.drawPolygon(polygon);
         }
 
-        // Tiny axis labels are part of the 3D viewport, not a backing panel.
-        painter.setPen(QColor(245,245,245,225));
-        QFont font=painter.font(); font.setBold(true); font.setPixelSize(11);
+        // Axis labels stay attached to their projected axis tips, but are
+        // clamped into a safe inset so no glyph can be clipped by the overlay.
+        // 14 px is approximately 30% larger than the previous 11 px labels.
+        QFont font=painter.font();
+        font.setBold(true);
+        font.setPixelSize(14);
         painter.setFont(font);
-        double depth;
-        painter.drawText(project(X*1.16,depth)+QPointF(-3,4),QStringLiteral("X"));
-        painter.drawText(project(Y*1.16,depth)+QPointF(-3,4),QStringLiteral("Y"));
-        painter.drawText(project(Z*1.16,depth)+QPointF(-3,4),QStringLiteral("Z"));
+        const QFontMetricsF labelMetrics(font);
+        auto drawAxisLabel=[&](V3 axis,const QString &label) {
+            double depth;
+            const QPointF tip=project(axis*1.16,depth);
+            const qreal margin=7.0;
+            const qreal textWidth=labelMetrics.horizontalAdvance(label);
+            const qreal x=std::clamp(tip.x()+4.0,margin,
+                                     qreal(width())-margin-textWidth);
+            const qreal baseline=std::clamp(tip.y()+labelMetrics.ascent()*0.45,
+                                            margin+labelMetrics.ascent(),
+                                            qreal(height())-margin-labelMetrics.descent());
+            const QPointF pos(x,baseline);
+            // A subtle dark offset keeps the larger white letters legible
+            // over both bright and dark parts of the preview, without a panel.
+            painter.setPen(QColor(0,0,0,210));
+            painter.drawText(pos+QPointF(1.0,1.0),label);
+            painter.setPen(QColor(255,255,255,245));
+            painter.drawText(pos,label);
+        };
+        drawAxisLabel(X,QStringLiteral("X"));
+        drawAxisLabel(Y,QStringLiteral("Y"));
+        drawAxisLabel(Z,QStringLiteral("Z"));
     }
 
 private:
