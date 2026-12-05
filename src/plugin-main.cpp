@@ -1389,12 +1389,20 @@ void draw_perspective_guides(ModelSource *data)
                 const float s1 = (px1 - anchor_x) * ux + (py1 - anchor_y) * uy;
                 const float den0 = projected_axis_rate - s0 * dz;
                 const float den1 = projected_axis_rate - s1 * dz;
-                if (std::abs(den0) < 1.0e-4f || std::abs(den1) < 1.0e-4f ||
-                    (den0 < 0.0f) != (den1 < 0.0f)) continue;
-                const float t0 = s0 * d0 / den0;
-                const float t1 = s1 * d0 / den1;
-                gs_vertex3f(px0, py0, view_z + t0 * dz);
-                gs_vertex3f(px1, py1, view_z + t1 * dz);
+                // The projected axis ray approaches infinite depth at its
+                // vanishing point. Clamp only the depth value to the render
+                // range; keep the exact 2D endpoint so the guide reaches VP.
+                auto depth_at = [&](float distance, float denominator) {
+                    if (std::abs(denominator) < 1.0e-4f)
+                        return std::copysign(1999.0f, (distance * d0) * dz *
+                                             (denominator < 0.0f ? -1.0f : 1.0f));
+                    const float t = distance * d0 / denominator;
+                    return std::clamp(view_z + t * dz, -1999.0f, 1999.0f);
+                };
+                const float z0 = depth_at(s0, den0);
+                const float z1 = depth_at(s1, den1);
+                gs_vertex3f(px0, py0, z0);
+                gs_vertex3f(px1, py1, z1);
             }
             gs_render_stop(GS_LINES);
         }
@@ -2208,16 +2216,34 @@ obs_properties_t *source_properties(void *opaque)
     install_light_direction_overlay(data);
     obs_properties_t *props = obs_properties_create();
 
-    // Keep the file controls clearly named and left-aligned in the OBS
-    // properties form: the model file first, its optional environment map next.
-    obs_properties_add_path(props, "obj_path", "Model File (OBJ)", OBS_PATH_FILE,
+    // Keep both file selectors together in one section so their labels and
+    // path controls share the same OBS form alignment.
+    obs_properties_t *file_group = obs_properties_create();
+    obs_properties_add_path(file_group, "obj_path", "Model File (OBJ)", OBS_PATH_FILE,
                             "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
     // Selecting an unchanged path does not generate an OBS settings update.
-    // Provide an explicit action to reload changed file contents at that path.
-    obs_properties_add_button2(props, "reload_obj", "Reload Model",
+    obs_properties_add_button2(file_group, "reload_obj", "Reload Model",
                                reload_obj_clicked, data);
-    obs_properties_add_path(props, "environment_path", "Environment Map", OBS_PATH_FILE,
+    obs_properties_add_path(file_group, "environment_path", "Environment Map", OBS_PATH_FILE,
                             "Image files (*.png *.jpg *.jpeg *.bmp);;All files (*.*)", nullptr);
+    obs_properties_add_group(props, "file_section", "File", OBS_GROUP_NORMAL, file_group);
+
+    // Camera section: orbit controls intentionally deferred; keep only zoom and pan.
+    obs_properties_t *camera = obs_properties_create();
+    obs_properties_add_float_slider(camera, "camera_zoom", "Zoom", 0.10, 5.0, 0.01);
+    obs_properties_add_float_slider(camera, "camera_height", "Camera Height", -500.0, 500.0, 1.0);
+    obs_properties_add_float_slider(camera, "camera_tilt", "Camera Tilt (degrees)", -90.0, 90.0, 0.5);
+    obs_properties_add_float_slider(camera, "camera_fov", "Field of View (°)", 20.0, 100.0, 0.1);
+    obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
+    obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
+    obs_properties_add_group(props, "camera_section", "Camera", OBS_GROUP_NORMAL, camera);
+
+    obs_properties_t *guides = obs_properties_create();
+    obs_properties_add_bool(guides, "guide_axis_x", "X-axis guides");
+    obs_properties_add_bool(guides, "guide_axis_y", "Y-axis guides");
+    obs_properties_add_bool(guides, "guide_axis_z", "Z-axis guides");
+    obs_properties_add_group(props, "perspective_guides", "Perspective Guides", OBS_GROUP_NORMAL, guides);
+
 
     // Transform controls are four peer sections; existing setting keys stay unchanged.
     const char *axes[] = {"X", "Y", "Z"};
@@ -2267,22 +2293,6 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 20.0, 0.01);
     obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Reflection Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_group(props, "lighting_section", "Lighting", OBS_GROUP_NORMAL, lighting);
-
-    // Camera section: orbit controls intentionally deferred; keep only zoom and pan.
-    obs_properties_t *camera = obs_properties_create();
-    obs_properties_add_float_slider(camera, "camera_zoom", "Zoom", 0.10, 5.0, 0.01);
-    obs_properties_add_float_slider(camera, "camera_height", "Camera Height", -500.0, 500.0, 1.0);
-    obs_properties_add_float_slider(camera, "camera_tilt", "Camera Tilt (degrees)", -90.0, 90.0, 0.5);
-    obs_properties_add_float_slider(camera, "camera_fov", "Field of View (°)", 20.0, 100.0, 0.1);
-    obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
-    obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
-    obs_properties_add_group(props, "camera_section", "Camera", OBS_GROUP_NORMAL, camera);
-
-    obs_properties_t *guides = obs_properties_create();
-    obs_properties_add_bool(guides, "guide_axis_x", "X-axis guides");
-    obs_properties_add_bool(guides, "guide_axis_y", "Y-axis guides");
-    obs_properties_add_bool(guides, "guide_axis_z", "Z-axis guides");
-    obs_properties_add_group(props, "perspective_guides", "Perspective Guides", OBS_GROUP_NORMAL, guides);
 
     return props;
 }
