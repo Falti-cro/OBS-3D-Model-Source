@@ -37,6 +37,7 @@ uniform float4 emissive_color;
 uniform float shininess;
 uniform float optical_density;
 uniform float illumination_model;
+uniform float force_lighting;
 uniform float has_ambient;
 uniform float has_specular;
 uniform float has_emissive;
@@ -135,7 +136,8 @@ ModelOutput VSModel(VertexInput v) {
     o.uv = float2(v.uv.x, 1.0 - v.uv.y);
 
     // Rotate normals as well, so lighting follows the transformed model.
-    float3 n = v.normal;
+    // Correct inverse-transpose handling for non-uniform object scale.
+    float3 n = v.normal / max(float3(scale_x, scale_y, scale_z), float3(0.0001, 0.0001, 0.0001));
     n = float3(n.x, n.y * cx - n.z * sx, n.y * sx + n.z * cx);
     n = float3(n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy);
     n = float3(n.x * cz - n.y * sz, n.x * sz + n.y * cz, n.z);
@@ -197,12 +199,30 @@ float4 PSModel(ModelOutput v) : TARGET {
 
     float3 N = normalize(v.normal);
     float3 V = normalize(float3(0.0, 0.0, 1.0));
-    float3 light_vector = float3(light_x, light_y, light_z);
-    float light_length = length(light_vector);
-    // The UI vector describes the direction in which light rays travel.
-    // Shading needs the opposite vector: from the surface toward the light.
+    // Light direction is defined in world space and must remain fixed when
+    // the camera moves. Normals above are transformed into view space, so
+    // transform the world-space ray vector by the exact same camera rotations.
+    float3 light_view = float3(light_x, light_y, light_z);
+    float lightCox = sin(camera_orbit_x);
+    float lightCoxc = cos(camera_orbit_x);
+    light_view = float3(light_view.x,
+                        light_view.y * lightCoxc - light_view.z * lightCox,
+                        light_view.y * lightCox + light_view.z * lightCoxc);
+    float lightCoy = sin(camera_orbit_y);
+    float lightCoyc = cos(camera_orbit_y);
+    light_view = float3(light_view.x * lightCoyc + light_view.z * lightCoy,
+                        light_view.y,
+                        -light_view.x * lightCoy + light_view.z * lightCoyc);
+    float lightTiltSin = sin(camera_tilt);
+    float lightTiltCos = cos(camera_tilt);
+    light_view = float3(light_view.x,
+                        light_view.y * lightTiltCos - light_view.z * lightTiltSin,
+                        light_view.y * lightTiltSin + light_view.z * lightTiltCos);
+    float light_length = length(light_view);
+    // UI/Gizmo vector is the direction travelled by rays; shading uses
+    // the opposite vector, from the surface toward the fixed world-space light.
     float3 L = light_length > 0.0001
-        ? -light_vector / light_length
+        ? -light_view / light_length
         : normalize(float3(0.4, -0.7, 0.6));
     float3 H = normalize(V + L);
     float NdotL = saturate(dot(N, L));
@@ -228,7 +248,7 @@ float4 PSModel(ModelOutput v) : TARGET {
     float k = (rough + 1.0) * (rough + 1.0) / 8.0;
     float G = GeometrySchlickGGX(NdotV, k) * GeometrySchlickGGX(max(NdotL, 0.001), k);
     float3 specular = (D * G * F) / max(4.0 * NdotV * max(NdotL, 0.001), 0.001);
-    bool specularEnabled = illumination_model >= 2.0;
+    bool specularEnabled = illumination_model >= 2.0 || force_lighting > 0.5;
     specular *= specularEnabled ? max(specular_intensity, 0.0) : 0.0;
     float3 diffuseWeight = (1.0 - F) * (1.0 - metal);
     float3 direct = (diffuseWeight * base_color.rgb / 3.14159265 + specular) *
@@ -248,7 +268,7 @@ float4 PSModel(ModelOutput v) : TARGET {
     // common specular PBR approximation; advanced refraction modes are not
     // physically simulated by this real-time renderer.
     float3 emission = has_emissive > 0.5 ? emissive_color.rgb : float3(0.0, 0.0, 0.0);
-    if (illumination_model < 0.5)
+    if (illumination_model < 0.5 && force_lighting < 0.5)
         return float4(base_color.rgb + emission, base_color.a * opacity);
     return float4(ambient + direct + environment + emission, base_color.a * opacity);
 }
