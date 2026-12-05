@@ -542,6 +542,20 @@ bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
     blog(LOG_INFO,
          "[3D Model Source][UNDO-DIAG] %s applied: source='%s', undo=%zu->%zu, redo=%zu->%zu.",
          redo ? "Redo" : "Undo", source_name.c_str(), undo_before, undo_after, redo_before, redo_after);
+
+    // obs_source_update() changes the shared OBS settings object, but existing
+    // OBSPropertiesView widgets are not data-bound. Rebuild the visible controls
+    // after a successful history step so checkboxes and numeric controls reflect
+    // the restored settings instead of retaining their pre-undo widget state.
+    if (undo_after != undo_before || redo_after != redo_before) {
+        for (QWidget *widget = focus; widget; widget = widget->parentWidget()) {
+            if (std::strcmp(widget->metaObject()->className(), "OBSPropertiesView") == 0) {
+                QMetaObject::invokeMethod(widget, "RefreshProperties", Qt::QueuedConnection);
+                break;
+            }
+        }
+    }
+
     return true; // Consume only Ctrl+Z / Ctrl+Y while our properties view has focus.
 }
 
