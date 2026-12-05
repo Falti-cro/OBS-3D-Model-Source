@@ -2392,7 +2392,7 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 3.0, 0.01);
     obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 20.0, 0.01);
     obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Reflection Intensity", 0.0, 10.0, 0.01);
-    obs_properties_add_group(props, "lighting_section", "Lighting", OBS_GROUP_NORMAL, lighting);
+    obs_properties_add_group(props, "lighting_section", "Main Directional Light", OBS_GROUP_NORMAL, lighting);
 
     // Independent omnidirectional point light.
     obs_properties_t *point_light = obs_properties_create();
