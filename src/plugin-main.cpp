@@ -1075,7 +1075,6 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "specular_intensity", 1.0);
         obs_data_set_string(settings, "environment_path", "");
         obs_data_set_double(settings, "environment_intensity", 1.0);
-        environment_path_changed = true;
     }
 
     // Snapshot after new-file defaults have been applied. This keeps Undo/Redo
