@@ -1313,9 +1313,39 @@ void draw_perspective_guides(ModelSource *data)
                                            extent_z*extent_z);
     const float extension = std::max(model_diagonal * 8.0f, 1.0f);
 
-    auto draw_depth_line = [&](const std::array<float, 3> &a,
-                               const std::array<float, 3> &b,
+    auto draw_depth_line = [&](const std::array<float, 3> &midpoint,
+                               const std::array<float, 3> &direction,
                                const vec4 *color, int thickness) {
+        // The model is rendered with an orthographic depth range of
+        // [-2000, 2000]. Clip each extended 3D guide to that same range;
+        // otherwise long axis guides can disappear completely when their
+        // endpoints are beyond the GPU depth clip planes.
+        constexpr float depth_limit = 1800.0f;
+        const float requested_extension = extension;
+        float mx, my, mz, dxp, dyp, dzp;
+        project(midpoint, mx, my, mz);
+        std::array<float, 3> one_step{{
+            midpoint[0] + direction[0],
+            midpoint[1] + direction[1],
+            midpoint[2] + direction[2]
+        }};
+        project(one_step, dxp, dyp, dzp);
+        const float depth_slope = dzp - mz;
+        float t_min = -requested_extension;
+        float t_max = requested_extension;
+        if (std::abs(depth_slope) > 1.0e-5f) {
+            float t0 = (-depth_limit - mz) / depth_slope;
+            float t1 = ( depth_limit - mz) / depth_slope;
+            if (t0 > t1) std::swap(t0, t1);
+            t_min = std::max(t_min, t0);
+            t_max = std::min(t_max, t1);
+        }
+        if (t_min >= t_max) return;
+        std::array<float, 3> a{}, b{};
+        for (int component = 0; component < 3; ++component) {
+            a[component] = midpoint[component] + direction[component] * t_min;
+            b[component] = midpoint[component] + direction[component] * t_max;
+        }
         float ax, ay, az, bx, by, bz;
         project(a, ax, ay, az);
         project(b, bx, by, bz);
@@ -1356,9 +1386,11 @@ void draw_perspective_guides(ModelSource *data)
                     ? data->model_bounds_max[other_b] : data->model_bounds_min[other_b];
                 const float middle = (data->model_bounds_min[axis] +
                                       data->model_bounds_max[axis]) * 0.5f;
-                a[axis] = middle - extension;
-                b[axis] = middle + extension;
-                draw_depth_line(a, b, &cyan, 9);
+                a[axis] = b[axis] = middle;
+                std::array<float, 3> direction{{0.0f, 0.0f, 0.0f}};
+                direction[axis] = 1.0f;
+                const std::array<float, 3> midpoint = a;
+                draw_depth_line(midpoint, direction, &cyan, 9);
             }
         }
     }
@@ -1384,12 +1416,7 @@ void draw_perspective_guides(ModelSource *data)
                 (edge.a[1] + edge.b[1]) * 0.5f,
                 (edge.a[2] + edge.b[2]) * 0.5f
             }};
-            std::array<float, 3> a{}, b{};
-            for (int component = 0; component < 3; ++component) {
-                a[component] = midpoint[component] - direction[component] * extension;
-                b[component] = midpoint[component] + direction[component] * extension;
-            }
-            draw_depth_line(a, b, &magenta, 3);
+            draw_depth_line(midpoint, direction, &magenta, 3);
         }
     }
     gs_enable_depth_test(true);
