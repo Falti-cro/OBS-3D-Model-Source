@@ -1263,7 +1263,7 @@ void draw_perspective_guides(ModelSource *data)
     const float focal = (static_cast<float>(data->height) * 0.5f) /
         std::max(std::tan(data->camera_fov * 0.00872664625997f), 0.0001f);
 
-    auto project = [&](const std::array<float, 3> &v, float &x, float &y) {
+    auto project = [&](const std::array<float, 3> &v, float &x, float &y, float &view_x, float &view_y, float &view_z) {
         float px = v[0] * 180.0f * data->scale[0];
         float py = v[1] * 180.0f * data->scale[1];
         float pz = v[2] * 180.0f * data->scale[2];
@@ -1292,6 +1292,7 @@ void draw_perspective_guides(ModelSource *data)
         px *= data->camera_zoom;
         py *= data->camera_zoom;
         pz = pz * data->camera_zoom + data->position[2];
+        view_x = px; view_y = py; view_z = pz;
         const float depth = std::max(focal + pz, focal * 0.1f);
         const float perspective = focal / depth;
         x = data->width * 0.5f + data->position[0] + data->camera_pan_x + px * perspective;
@@ -1328,7 +1329,57 @@ void draw_perspective_guides(ModelSource *data)
 
     const float center_x = data->width * 0.5f + data->position[0] + data->camera_pan_x;
     const float center_y = data->height * 0.5f + data->position[1] + data->camera_pan_y;
-    gs_enable_depth_test(false);
+
+    // Preserve the original screen-space line exactly; reconstruct only its
+    // per-vertex camera-space depth from the corresponding axis-parallel ray.
+    auto draw_depth_line = [&](float anchor_x, float anchor_y,
+                               float view_x, float view_y, float view_z,
+                               const std::array<float, 3> &axis_direction,
+                               float x1, float y1, float x2, float y2,
+                               int first_offset, int last_offset) {
+        const float line_dx = x2 - x1;
+        const float line_dy = y2 - y1;
+        const float line_length = std::sqrt(line_dx * line_dx + line_dy * line_dy);
+        if (line_length < 0.5f) return;
+        const float ux = line_dx / line_length;
+        const float uy = line_dy / line_length;
+        const float d0 = std::max(focal + view_z, focal * 0.1f);
+        const float dz = axis_direction[2] * 180.0f * data->camera_zoom;
+        const float dx = axis_direction[0] * 180.0f * data->camera_zoom;
+        const float dy = axis_direction[1] * 180.0f * data->camera_zoom;
+        const float ax = focal * (dx * d0 - view_x * dz) / d0;
+        const float ay = focal * (dy * d0 - view_y * dz) / d0;
+        const float projected_axis_rate = ax * ux + ay * uy;
+        if (std::abs(projected_axis_rate) < 1.0e-5f) return;
+
+        constexpr float step_pixels = 8.0f;
+        const int steps = static_cast<int>(std::ceil(line_length / step_pixels));
+        for (int offset = first_offset; offset <= last_offset; ++offset) {
+            const float ox = -uy * static_cast<float>(offset);
+            const float oy = ux * static_cast<float>(offset);
+            gs_render_start(true);
+            for (int i = 0; i < steps; ++i) {
+                const float f0 = static_cast<float>(i) / static_cast<float>(steps);
+                const float f1 = static_cast<float>(i + 1) / static_cast<float>(steps);
+                const float px0 = x1 + line_dx * f0 + ox;
+                const float py0 = y1 + line_dy * f0 + oy;
+                const float px1 = x1 + line_dx * f1 + ox;
+                const float py1 = y1 + line_dy * f1 + oy;
+                const float s0 = (px0 - anchor_x) * ux + (py0 - anchor_y) * uy;
+                const float s1 = (px1 - anchor_x) * ux + (py1 - anchor_y) * uy;
+                const float den0 = projected_axis_rate - s0 * dz;
+                const float den1 = projected_axis_rate - s1 * dz;
+                if (std::abs(den0) < 1.0e-4f || std::abs(den1) < 1.0e-4f ||
+                    (den0 < 0.0f) != (den1 < 0.0f)) continue;
+                const float t0 = s0 * d0 / den0;
+                const float t1 = s1 * d0 / den1;
+                gs_vertex3f(px0, py0, view_z + t0 * dz);
+                gs_vertex3f(px1, py1, view_z + t1 * dz);
+            }
+            gs_render_stop(GS_LINES);
+        }
+    };
+    // Keep the model depth buffer active while drawing guides.
 
     // Draw the four envelope edges in cyan, separately from the
     // nine model-derived guides, which remain magenta.
@@ -1348,9 +1399,9 @@ void draw_perspective_guides(ModelSource *data)
                 a[axis] = data->model_bounds_min[axis];
                 b[axis] = data->model_bounds_max[axis];
 
-                float ax, ay, bx, by;
-                project(a, ax, ay);
-                project(b, bx, by);
+                float ax, ay, bx, by, avx, avy, avz, bvx, bvy, bvz;
+                project(a, ax, ay, avx, avy, avz);
+                project(b, bx, by, bvx, bvy, bvz);
                 // Use the actual projected endpoints of this particular
                 // bounding-box edge. This preserves the four distinct
                 // projected corner lines instead of reconstructing their
@@ -1367,6 +1418,8 @@ void draw_perspective_guides(ModelSource *data)
                 const float ny = dx;
                 const float anchor_x = (ax + bx) * 0.5f;
                 const float anchor_y = (ay + by) * 0.5f;
+                const std::array<float, 3> anchor_view{{(avx + bvx) * 0.5f, (avy + bvy) * 0.5f, (avz + bvz) * 0.5f}};
+                const auto axis_view = transform_direction(axis);
                 const float x1 = anchor_x - dx * extension;
                 const float y1 = anchor_y - dy * extension;
                 const float x2 = anchor_x + dx * extension;
@@ -1375,17 +1428,9 @@ void draw_perspective_guides(ModelSource *data)
                 // Nine parallel one-pixel strokes make each box-edge guide
                 // three times thicker than the existing three-pixel guides.
                 while (gs_effect_loop(solid, "Solid")) {
-                    // Reapply the color for every effect pass. OBS may reset
-                    // effect parameters when a pass ends.
                     gs_effect_set_vec4(color_param, &cyan);
-                    gs_render_start(true);
-                    for (int offset = -4; offset <= 4; ++offset) {
-                        const float ox = nx * static_cast<float>(offset);
-                        const float oy = ny * static_cast<float>(offset);
-                        gs_vertex2f(x1 + ox, y1 + oy);
-                        gs_vertex2f(x2 + ox, y2 + oy);
-                    }
-                    gs_render_stop(GS_LINES);
+                    draw_depth_line(anchor_x, anchor_y, anchor_view[0], anchor_view[1], anchor_view[2],
+                                    axis_view, x1, y1, x2, y2, -4, 4);
                 }
             }
         }
@@ -1411,8 +1456,8 @@ void draw_perspective_guides(ModelSource *data)
                     (edge.a[1] + edge.b[1]) * 0.5f,
                     (edge.a[2] + edge.b[2]) * 0.5f
                 }};
-                float anchor_x, anchor_y;
-                project(midpoint, anchor_x, anchor_y);
+                float anchor_x, anchor_y, view_x, view_y, view_z;
+                project(midpoint, anchor_x, anchor_y, view_x, view_y, view_z);
 
                 float dx = finite_vanishing_point
                     ? vanishing_x - anchor_x : direction[0];
@@ -1421,8 +1466,9 @@ void draw_perspective_guides(ModelSource *data)
                 float length = std::sqrt(dx*dx + dy*dy);
                 if (length < 0.0001f) {
                     float ax, ay, bx, by;
-                    project(edge.a, ax, ay);
-                    project(edge.b, bx, by);
+                    float avx, avy, avz, bvx, bvy, bvz;
+                    project(edge.a, ax, ay, avx, avy, avz);
+                    project(edge.b, bx, by, bvx, bvy, bvz);
                     dx = bx - ax;
                     dy = by - ay;
                     length = std::sqrt(dx*dx + dy*dy);
@@ -1439,17 +1485,12 @@ void draw_perspective_guides(ModelSource *data)
                 const float y2 = anchor_y + uy * extension;
                 // Three parallel one-pixel strokes produce a reliable
                 // three-pixel guide without changing OBS' primitive type.
-                for (int offset = -1; offset <= 1; ++offset) {
-                    const float ox = nx * static_cast<float>(offset);
-                    const float oy = ny * static_cast<float>(offset);
-                    gs_vertex2f(x1 + ox, y1 + oy);
-                    gs_vertex2f(x2 + ox, y2 + oy);
-                }
+                draw_depth_line(anchor_x, anchor_y, view_x, view_y, view_z,
+                                direction, x1, y1, x2, y2, -1, 1);
             }
             gs_render_stop(GS_LINES);
         }
     }
-    gs_enable_depth_test(true);
 }
 
 
