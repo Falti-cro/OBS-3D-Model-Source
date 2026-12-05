@@ -1335,7 +1335,7 @@ void draw_perspective_guides(ModelSource *data)
         const float len = std::sqrt(dx * dx + dy * dy);
         if (len < 1.0e-5f) return false;
         dx /= len; dy /= len;
-        float distance = std::numeric_limits<float>::max();
+        float distance = 1.0e20f;
         if (dx > 1.0e-6f) distance = std::min(distance, (static_cast<float>(data->width) - x) / dx);
         else if (dx < -1.0e-6f) distance = std::min(distance, -x / dx);
         if (dy > 1.0e-6f) distance = std::min(distance, (static_cast<float>(data->height) - y) / dy);
@@ -1445,7 +1445,7 @@ void draw_perspective_guides(ModelSource *data)
                 // three times thicker than the existing three-pixel guides.
                 while (gs_effect_loop(solid, "Solid")) {
                     gs_effect_set_vec4(color_param, &cyan);
-                    draw_depth_line(depth_anchor_x, depth_anchor_y, depth_view_x, depth_view_y, depth_view_z,
+                    draw_depth_line(anchor_x, anchor_y, depth_view_x, depth_view_y, depth_view_z,
                                     axis_view, x1, y1, x2, y2, -4, 4);
                 }
             }
