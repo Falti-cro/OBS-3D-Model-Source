@@ -1111,16 +1111,15 @@ obs_properties_t *source_properties(void *)
     obs_properties_t *object = obs_properties_create();
     obs_properties_t *rotation_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
-        // Keep the enable switch visually separate above the two numeric controls.
-        const std::string auto_label = std::string("Autorotate ") + axes[i];
-        obs_properties_add_bool(rotation_group, autorotate_enabled[i], auto_label.c_str());
-
+        // Per axis: angle slider, autorotate switch, then numeric RPM input.
         const std::string rotation_label = std::string("Rotation ") + axes[i];
         obs_properties_add_float_slider(rotation_group, rot[i], rotation_label.c_str(), 0.0, 359.0, 1.0);
 
-        // RPM is a precise numeric input, not a second slider.
-        const std::string speed_label = std::string("RPM ") + axes[i];
-        obs_properties_add_float(rotation_group, autorotate_speed[i], speed_label.c_str(), -60.0, 60.0, 0.1);
+        const std::string auto_label = std::string("Autorotate ") + axes[i];
+        obs_properties_add_bool(rotation_group, autorotate_enabled[i], auto_label.c_str());
+
+        // OBS' native float property controls its own editor width.
+        obs_properties_add_float(rotation_group, autorotate_speed[i], "RPM", -60.0, 60.0, 0.1);
     }
     obs_properties_add_group(object, "rotation_group", "Rotation", OBS_GROUP_NORMAL, rotation_group);
 
