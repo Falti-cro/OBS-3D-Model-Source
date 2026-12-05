@@ -168,6 +168,11 @@ public:
     LightDirectionOverlay(ModelSource *source,QWidget *preview,QWidget *dialog)
         : QWidget(dialog),source_(source),preview_(preview)
     {
+        // OBSQTDisplay is a native child surface. A normal QWidget child of
+        // OBSBasicProperties can be composited underneath that surface, so
+        // use a frameless Qt tool window owned by the properties dialog.
+        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
+                       Qt::WindowDoesNotAcceptFocus);
         setObjectName(QStringLiteral("3dModelLightDirectionOverlay"));
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_TranslucentBackground);
@@ -177,8 +182,8 @@ public:
         setFixedSize(172,172);
         auto *timer=new QTimer(this);
         connect(timer,&QTimer::timeout,this,[this]() {
-            if(parentWidget() && preview_) {
-                const QPoint topRight=preview_->mapTo(parentWidget(),
+            if(preview_ && preview_->isVisible()) {
+                const QPoint topRight=preview_->mapToGlobal(
                     QPoint(preview_->width()-width()-8,8));
                 move(topRight);
             }
@@ -334,8 +339,11 @@ void install_light_direction_overlay(ModelSource *source)
             // native OBSQTDisplay surface. This lets Qt composite its alpha
             // over the live preview instead of showing an opaque black child.
             auto *overlay = dialog->findChild<LightDirectionOverlay *>(
-                QStringLiteral("3dModelLightDirectionOverlay"));
+                QStringLiteral("3dModelLightDirectionOverlay"), Qt::FindDirectChildrenOnly);
             if (!overlay) overlay = new LightDirectionOverlay(source, display, dialog);
+            const QPoint topRight = display->mapToGlobal(
+                QPoint(display->width() - overlay->width() - 8, 8));
+            overlay->move(topRight);
             overlay->show();
             overlay->raise();
             return;
