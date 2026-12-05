@@ -1,6 +1,5 @@
 #include <obs-module.h>
 #include <obs.h>
-#include <obs-frontend-api.h>
 #include <graphics/graphics.h>
 #include <graphics/matrix4.h>
 #include <util/bmem.h>
