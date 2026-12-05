@@ -1263,7 +1263,7 @@ void draw_perspective_guides(ModelSource *data)
     const float focal = (static_cast<float>(data->height) * 0.5f) /
         std::max(std::tan(data->camera_fov * 0.00872664625997f), 0.0001f);
 
-    auto project = [&](const std::array<float, 3> &v, float &x, float &y, float &z) {
+    auto project = [&](const std::array<float, 3> &v, float &x, float &y) {
         float px = v[0] * 180.0f * data->scale[0];
         float py = v[1] * 180.0f * data->scale[1];
         float pz = v[2] * 180.0f * data->scale[2];
@@ -1292,86 +1292,47 @@ void draw_perspective_guides(ModelSource *data)
         px *= data->camera_zoom;
         py *= data->camera_zoom;
         pz = pz * data->camera_zoom + data->position[2];
-        z = pz;
         const float depth = std::max(focal + pz, focal * 0.1f);
         const float perspective = focal / depth;
         x = data->width * 0.5f + data->position[0] + data->camera_pan_x + px * perspective;
         y = data->height * 0.5f + data->position[1] + data->camera_pan_y + py * perspective;
     };
 
-    // Render guides as genuine 3D lines in the same pixel-space orthographic
-    // projection as the model. Their Z values therefore participate in the
-    // very same depth test, allowing the model to occlude guides naturally.
-    gs_enable_depth_test(true);
-    gs_depth_function(GS_GREATER);
+    // Compute the projected vanishing point from each transformed model axis.
+    // Every selected edge in an axis family is drawn through this exact point.
+    auto transform_direction = [&](int axis) {
+        float px = axis == 0 ? data->scale[0] : 0.0f;
+        float py = axis == 1 ? data->scale[1] : 0.0f;
+        float pz = axis == 2 ? data->scale[2] : 0.0f;
 
-    const float extent_x = data->model_bounds_max[0] - data->model_bounds_min[0];
-    const float extent_y = data->model_bounds_max[1] - data->model_bounds_min[1];
-    const float extent_z = data->model_bounds_max[2] - data->model_bounds_min[2];
-    const float model_diagonal = std::sqrt(extent_x*extent_x +
-                                           extent_y*extent_y +
-                                           extent_z*extent_z);
-    const float extension = std::max(model_diagonal * 8.0f, 1.0f);
+        float qy = py * cx - pz * sx;
+        float qz = py * sx + pz * cx;
+        py = qy; pz = qz;
+        float qx = px * cy + pz * sy;
+        qz = -px * sy + pz * cy;
+        px = qx; pz = qz;
+        qx = px * cz - py * sz;
+        qy = px * sz + py * cz;
+        px = qx; py = qy;
 
-    auto draw_depth_line = [&](const std::array<float, 3> &midpoint,
-                               const std::array<float, 3> &direction,
-                               const vec4 *color, int thickness) {
-        // The model is rendered with an orthographic depth range of
-        // [-2000, 2000]. Clip each extended 3D guide to that same range;
-        // otherwise long axis guides can disappear completely when their
-        // endpoints are beyond the GPU depth clip planes.
-        constexpr float depth_limit = 1800.0f;
-        const float requested_extension = extension;
-        float mx, my, mz, dxp, dyp, dzp;
-        project(midpoint, mx, my, mz);
-        std::array<float, 3> one_step{{
-            midpoint[0] + direction[0],
-            midpoint[1] + direction[1],
-            midpoint[2] + direction[2]
-        }};
-        project(one_step, dxp, dyp, dzp);
-        const float depth_slope = dzp - mz;
-        float t_min = -requested_extension;
-        float t_max = requested_extension;
-        if (std::abs(depth_slope) > 1.0e-5f) {
-            float t0 = (-depth_limit - mz) / depth_slope;
-            float t1 = ( depth_limit - mz) / depth_slope;
-            if (t0 > t1) std::swap(t0, t1);
-            t_min = std::max(t_min, t0);
-            t_max = std::min(t_max, t1);
-        }
-        if (t_min >= t_max) return;
-        std::array<float, 3> a{}, b{};
-        for (int component = 0; component < 3; ++component) {
-            a[component] = midpoint[component] + direction[component] * t_min;
-            b[component] = midpoint[component] + direction[component] * t_max;
-        }
-        float ax, ay, az, bx, by, bz;
-        project(a, ax, ay, az);
-        project(b, bx, by, bz);
-        float dx = bx - ax;
-        float dy = by - ay;
-        const float length = std::sqrt(dx*dx + dy*dy);
-        if (length < 0.5f) return;
-        dx /= length;
-        dy /= length;
-        const float nx = -dy;
-        const float ny = dx;
-        while (gs_effect_loop(solid, "Solid")) {
-            gs_effect_set_vec4(color_param, color);
-            gs_render_start(true);
-            for (int offset = -(thickness / 2); offset <= thickness / 2; ++offset) {
-                const float ox = nx * static_cast<float>(offset);
-                const float oy = ny * static_cast<float>(offset);
-                gs_vertex3f(ax + ox, ay + oy, az);
-                gs_vertex3f(bx + ox, by + oy, bz);
-            }
-            gs_render_stop(GS_LINES);
-        }
+        qy = py * coxc - pz * cox;
+        qz = py * cox + pz * coxc;
+        py = qy; pz = qz;
+        qx = px * coyc + pz * coy;
+        qz = -px * coy + pz * coyc;
+        px = qx; pz = qz;
+        qy = py * ct - pz * st;
+        qz = py * st + pz * ct;
+        return std::array<float, 3>{{px, qy, qz}};
     };
 
-    // Four cyan lines: the four actual parallel edges of the theoretical
-    // axis-aligned model bounds, extended in their own 3D direction.
+    const float center_x = data->width * 0.5f + data->position[0] + data->camera_pan_x;
+    const float center_y = data->height * 0.5f + data->position[1] + data->camera_pan_y;
+    gs_enable_depth_test(false);
+
+    // Draw the four envelope edges in cyan, separately from the
+    // nine model-derived guides, which remain magenta.
+    gs_effect_set_vec4(color_param, &cyan);
     for (int axis = 0; axis < 3; ++axis) {
         if (!data->guide_axis_enabled[axis]) continue;
         for (int side_a = 0; side_a < 2; ++side_a) {
@@ -1384,43 +1345,113 @@ void draw_perspective_guides(ModelSource *data)
                     ? data->model_bounds_max[other_a] : data->model_bounds_min[other_a];
                 a[other_b] = b[other_b] = side_b
                     ? data->model_bounds_max[other_b] : data->model_bounds_min[other_b];
-                const float middle = (data->model_bounds_min[axis] +
-                                      data->model_bounds_max[axis]) * 0.5f;
-                a[axis] = b[axis] = middle;
-                std::array<float, 3> direction{{0.0f, 0.0f, 0.0f}};
-                direction[axis] = 1.0f;
-                const std::array<float, 3> midpoint = a;
-                draw_depth_line(midpoint, direction, &cyan, 9);
+                a[axis] = data->model_bounds_min[axis];
+                b[axis] = data->model_bounds_max[axis];
+
+                float ax, ay, bx, by;
+                project(a, ax, ay);
+                project(b, bx, by);
+                // Use the actual projected endpoints of this particular
+                // bounding-box edge. This preserves the four distinct
+                // projected corner lines instead of reconstructing their
+                // direction from a separately calculated vanishing point.
+                float dx = bx - ax;
+                float dy = by - ay;
+                const float length = std::sqrt(dx*dx + dy*dy);
+                if (length < 0.5f) continue;
+                dx /= length;
+                dy /= length;
+
+                constexpr float extension = 5000.0f;
+                const float nx = -dy;
+                const float ny = dx;
+                const float anchor_x = (ax + bx) * 0.5f;
+                const float anchor_y = (ay + by) * 0.5f;
+                const float x1 = anchor_x - dx * extension;
+                const float y1 = anchor_y - dy * extension;
+                const float x2 = anchor_x + dx * extension;
+                const float y2 = anchor_y + dy * extension;
+
+                // Nine parallel one-pixel strokes make each box-edge guide
+                // three times thicker than the existing three-pixel guides.
+                while (gs_effect_loop(solid, "Solid")) {
+                    // Reapply the color for every effect pass. OBS may reset
+                    // effect parameters when a pass ends.
+                    gs_effect_set_vec4(color_param, &cyan);
+                    gs_render_start(true);
+                    for (int offset = -4; offset <= 4; ++offset) {
+                        const float ox = nx * static_cast<float>(offset);
+                        const float oy = ny * static_cast<float>(offset);
+                        gs_vertex2f(x1 + ox, y1 + oy);
+                        gs_vertex2f(x2 + ox, y2 + oy);
+                    }
+                    gs_render_stop(GS_LINES);
+                }
             }
         }
     }
 
-    // Nine magenta model-derived guides per enabled axis. Each guide follows
-    // its model edge's 3D direction and is extended in object space, not as a
-    // flat screen-space overlay, so foreground geometry can hide it.
+    gs_effect_set_vec4(color_param, &magenta);
     for (int axis = 0; axis < 3; ++axis) {
         if (!data->guide_axis_enabled[axis] || data->guide_edges[axis].empty()) continue;
-        for (const auto &edge : data->guide_edges[axis]) {
-            std::array<float, 3> direction{{
-                edge.b[0] - edge.a[0],
-                edge.b[1] - edge.a[1],
-                edge.b[2] - edge.a[2]
-            }};
-            const float length = std::sqrt(direction[0]*direction[0] +
-                                            direction[1]*direction[1] +
-                                            direction[2]*direction[2]);
-            if (length < 1.0e-6f) continue;
-            for (float &component : direction) component /= length;
-            std::array<float, 3> midpoint{{
-                (edge.a[0] + edge.b[0]) * 0.5f,
-                (edge.a[1] + edge.b[1]) * 0.5f,
-                (edge.a[2] + edge.b[2]) * 0.5f
-            }};
-            draw_depth_line(midpoint, direction, &magenta, 3);
+
+        const auto direction = transform_direction(axis);
+        const bool finite_vanishing_point = std::abs(direction[2]) > 1.0e-5f;
+        const float vanishing_x = finite_vanishing_point
+            ? center_x + focal * direction[0] / direction[2] : center_x;
+        const float vanishing_y = finite_vanishing_point
+            ? center_y + focal * direction[1] / direction[2] : center_y;
+
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_effect_set_vec4(color_param, &magenta);
+            gs_render_start(true);
+            for (const auto &edge : data->guide_edges[axis]) {
+                const std::array<float, 3> midpoint{{
+                    (edge.a[0] + edge.b[0]) * 0.5f,
+                    (edge.a[1] + edge.b[1]) * 0.5f,
+                    (edge.a[2] + edge.b[2]) * 0.5f
+                }};
+                float anchor_x, anchor_y;
+                project(midpoint, anchor_x, anchor_y);
+
+                float dx = finite_vanishing_point
+                    ? vanishing_x - anchor_x : direction[0];
+                float dy = finite_vanishing_point
+                    ? vanishing_y - anchor_y : direction[1];
+                float length = std::sqrt(dx*dx + dy*dy);
+                if (length < 0.0001f) {
+                    float ax, ay, bx, by;
+                    project(edge.a, ax, ay);
+                    project(edge.b, bx, by);
+                    dx = bx - ax;
+                    dy = by - ay;
+                    length = std::sqrt(dx*dx + dy*dy);
+                }
+                if (length < 0.5f) continue;
+                const float ux = dx / length;
+                const float uy = dy / length;
+                const float nx = -uy;
+                const float ny = ux;
+                constexpr float extension = 5000.0f;
+                const float x1 = anchor_x - ux * extension;
+                const float y1 = anchor_y - uy * extension;
+                const float x2 = anchor_x + ux * extension;
+                const float y2 = anchor_y + uy * extension;
+                // Three parallel one-pixel strokes produce a reliable
+                // three-pixel guide without changing OBS' primitive type.
+                for (int offset = -1; offset <= 1; ++offset) {
+                    const float ox = nx * static_cast<float>(offset);
+                    const float oy = ny * static_cast<float>(offset);
+                    gs_vertex2f(x1 + ox, y1 + oy);
+                    gs_vertex2f(x2 + ox, y2 + oy);
+                }
+            }
+            gs_render_stop(GS_LINES);
         }
     }
     gs_enable_depth_test(true);
 }
+
 
 bool load_model(ModelSource *data)
 {
