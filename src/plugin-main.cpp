@@ -142,22 +142,40 @@ struct ModelSource {
     obs_data_t *undo_snapshot = nullptr;
 };
 
-// Properties-only overlay: it visualizes the shader's directional-light
-// vector and is deliberately separate from source_render().
+// Properties-only software 3D viewport. The gizmo is built from live 3D
+// triangles (axes, sphere, cylinder shafts and cone arrowheads) every paint;
+// it is not a bitmap and never enters source_render().
 class LightDirectionOverlay final : public QWidget {
+    struct V3 {
+        double x, y, z;
+        V3 operator+(const V3 &b) const { return {x+b.x,y+b.y,z+b.z}; }
+        V3 operator-(const V3 &b) const { return {x-b.x,y-b.y,z-b.z}; }
+        V3 operator*(double k) const { return {x*k,y*k,z*k}; }
+    };
+    struct Triangle { V3 a,b,c; QColor color; double depth; };
+
+    static double dot(const V3 &a,const V3 &b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+    static V3 cross(const V3 &a,const V3 &b) {
+        return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+    }
+    static V3 norm(const V3 &v) {
+        const double n=std::sqrt(dot(v,v));
+        return n>1e-8 ? v*(1.0/n) : V3{0,0,1};
+    }
+
 public:
-    LightDirectionOverlay(ModelSource *source, QWidget *parent)
-        : QWidget(parent), source_(source)
+    LightDirectionOverlay(ModelSource *source,QWidget *parent)
+        : QWidget(parent),source_(source)
     {
         setObjectName(QStringLiteral("3dModelLightDirectionOverlay"));
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_NoSystemBackground);
-        setFixedSize(148, 148);
-        auto *timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this]() {
-            if (parentWidget())
-                move(std::max(12, parentWidget()->width() - width() - 12), 12);
+        setFixedSize(172,172);
+        auto *timer=new QTimer(this);
+        connect(timer,&QTimer::timeout,this,[this]() {
+            if(parentWidget())
+                move(std::max(8,parentWidget()->width()-width()-8),8);
             update();
         });
         timer->start(33);
@@ -166,75 +184,118 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        if (!source_) return;
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(24, 27, 31, 218));
-        p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 13, 13);
-
-        const QPointF sun(111.0, 31.0);
-        p.setPen(QPen(QColor(245, 245, 245, 210), 2.0));
-        for (int i = 0; i < 8; ++i) {
-            const double a = i * 3.14159265358979323846 / 4.0;
-            const QPointF d(std::cos(a), std::sin(a));
-            p.drawLine(sun + d * 23.0, sun + d * 30.0);
-        }
-        p.setPen(QPen(QColor(30, 30, 30), 1.2));
-        p.setBrush(QColor(238, 240, 242));
-        p.drawEllipse(sun, 17.0, 17.0);
-
-        // Project the real XYZ ray direction into a compact isometric view.
-        const double x = source_->light_direction[0];
-        const double y = source_->light_direction[1];
-        const double z = source_->light_direction[2];
-        double dx = x - z * 0.65;
-        double dy = -y + z * 0.35;
-        const double length = std::sqrt(dx * dx + dy * dy);
-        if (length > 0.0001) { dx /= length; dy /= length; }
-        else { dx = -0.65; dy = 0.76; }
-
-        const QPointF tip = sun + QPointF(dx, dy) * 67.0;
-        const QPointF tail = sun + QPointF(dx, dy) * 21.0;
-        p.setPen(QPen(QColor(255, 195, 24), 8.0, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(tail, tip);
-        const QPointF perp(-dy, dx);
-        QPolygonF head;
-        head << tip << tip - QPointF(dx, dy) * 22.0 + perp * 11.0
-             << tip - QPointF(dx, dy) * 22.0 - perp * 11.0;
-        p.setPen(QPen(QColor(170, 119, 0), 1.0));
-        p.setBrush(QColor(255, 205, 35));
-        p.drawPolygon(head);
-
-        const QPointF origin(66.0, 112.0);
-        p.setPen(QPen(QColor(95, 95, 95, 180), 1.5));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QRectF(20.0, 91.0, 92.0, 39.0));
-        auto axis = [&p, origin](QPointF end, QColor color, const QString &label) {
-            p.setPen(QPen(color, 4.0, Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(origin, end);
-            p.setPen(Qt::NoPen);
-            p.setBrush(color);
-            const QPointF d = end - origin;
-            const double len = std::sqrt(d.x() * d.x() + d.y() * d.y());
-            const QPointF u = d / std::max(len, 0.001);
-            const QPointF n(-u.y(), u.x());
-            QPolygonF arrow;
-            arrow << end << end - u * 10.0 + n * 5.0 << end - u * 10.0 - n * 5.0;
-            p.drawPolygon(arrow);
-            p.setPen(QPen(color, 1.0));
-            p.drawText(end + QPointF(u.x() * 5.0 - 4.0, u.y() * 5.0 - 3.0), label);
+        if(!source_) return;
+        std::vector<Triangle> tris;
+        auto tri=[&](V3 a,V3 b,V3 c,QColor color) {
+            tris.push_back({a,b,c,color,0.0});
         };
-        axis(QPointF(105.0, 124.0), QColor(245, 65, 55), QStringLiteral("X"));
-        axis(QPointF(66.0, 76.0), QColor(70, 220, 80), QStringLiteral("Y"));
-        axis(QPointF(30.0, 130.0), QColor(55, 125, 255), QStringLiteral("Z"));
-        p.setPen(QPen(QColor(25, 25, 25), 1.0));
-        p.setBrush(QColor(220, 224, 228));
-        p.drawEllipse(origin, 5.0, 5.0);
+        auto cylinder=[&](V3 from,V3 to,double radius,QColor color,int sides) {
+            V3 axis=norm(to-from);
+            V3 helper=std::abs(axis.y)<0.88 ? V3{0,1,0}:V3{1,0,0};
+            V3 u=norm(cross(axis,helper)),v=norm(cross(axis,u));
+            for(int i=0;i<sides;++i) {
+                double a0=6.283185307179586*i/sides;
+                double a1=6.283185307179586*(i+1)/sides;
+                V3 r0=(u*std::cos(a0)+v*std::sin(a0))*radius;
+                V3 r1=(u*std::cos(a1)+v*std::sin(a1))*radius;
+                V3 p0=from+r0,p1=from+r1,q0=to+r0,q1=to+r1;
+                tri(p0,p1,q1,color); tri(p0,q1,q0,color);
+            }
+        };
+        auto cone=[&](V3 base,V3 tip,double radius,QColor color,int sides) {
+            V3 axis=norm(tip-base);
+            V3 helper=std::abs(axis.y)<0.88 ? V3{0,1,0}:V3{1,0,0};
+            V3 u=norm(cross(axis,helper)),v=norm(cross(axis,u));
+            for(int i=0;i<sides;++i) {
+                double a0=6.283185307179586*i/sides;
+                double a1=6.283185307179586*(i+1)/sides;
+                V3 p0=base+(u*std::cos(a0)+v*std::sin(a0))*radius;
+                V3 p1=base+(u*std::cos(a1)+v*std::sin(a1))*radius;
+                tri(p0,p1,tip,color);
+            }
+        };
+        auto sphere=[&](V3 center,double radius,QColor color) {
+            constexpr int rings=8,sides=16;
+            for(int r=0;r<rings;++r) {
+                double p0=-1.57079632679+3.14159265359*r/rings;
+                double p1=-1.57079632679+3.14159265359*(r+1)/rings;
+                for(int i=0;i<sides;++i) {
+                    double t0=6.28318530718*i/sides,t1=6.28318530718*(i+1)/sides;
+                    auto point=[&](double p,double t) {
+                        return center+V3{std::cos(p)*std::cos(t),std::sin(p),std::cos(p)*std::sin(t)}*radius;
+                    };
+                    V3 a=point(p0,t0),b=point(p0,t1),c=point(p1,t1),d=point(p1,t0);
+                    tri(a,b,c,color); tri(a,c,d,color);
+                }
+            }
+        };
+
+        // Fixed world axes, each with a real 3D shaft and arrowhead.
+        const V3 origin{0,0,0};
+        const V3 X{1.0,0,0},Y{0,1.0,0},Z{0,0,1.0};
+        cylinder(origin,X*0.86,0.018,QColor(225,65,58),12);
+        cone(X*0.78,X*1.04,0.060,QColor(245,78,68),16);
+        cylinder(origin,Y*0.86,0.018,QColor(65,205,90),12);
+        cone(Y*0.78,Y*1.04,0.060,QColor(80,225,105),16);
+        cylinder(origin,Z*0.86,0.018,QColor(65,125,240),12);
+        cone(Z*0.78,Z*1.04,0.060,QColor(80,145,255),16);
+
+        // The UI stores the direction in which light rays travel. Preserve
+        // all three signed components; do not reduce it to a 2D rotation.
+        V3 ray=norm({source_->light_direction[0],source_->light_direction[1],source_->light_direction[2]});
+        if(std::sqrt(dot(ray,ray))<0.5) ray=norm({-0.4,0.7,0.4});
+        const V3 arrowEnd=ray*1.12;
+        const V3 arrowBase=ray*0.25;
+        cylinder(arrowBase,arrowEnd-ray*0.22,0.045,QColor(238,170,22),16);
+        cone(arrowEnd-ray*0.28,arrowEnd,0.115,QColor(255,198,35),20);
+        sphere(origin,0.105,QColor(225,230,236));
+
+        // Fixed isometric camera looking at the origin.
+        const V3 camera=norm({3.4,2.7,4.2});
+        const V3 right=norm(cross({0,1,0},camera));
+        const V3 up=norm(cross(camera,right));
+        const double focal=205.0;
+        auto project=[&](V3 p,double &depth) {
+            V3 view=p-camera*dot(p,camera);
+            depth=dot(p,camera);
+            const double denom=2.8-depth;
+            return QPointF(width()*0.5+focal*dot(p,right)/denom,
+                           height()*0.54-focal*dot(p,up)/denom);
+        };
+        for(auto &t:tris) t.depth=(dot(t.a,camera)+dot(t.b,camera)+dot(t.c,camera))/3.0;
+        std::sort(tris.begin(),tris.end(),[](const Triangle&a,const Triangle&b){return a.depth>b.depth;});
+
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing,true);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform,true);
+        for(const auto &t:tris) {
+            double da,db,dc;
+            QPolygonF polygon;
+            polygon << project(t.a,da) << project(t.b,db) << project(t.c,dc);
+            V3 normal=norm(cross(t.b-t.a,t.c-t.a));
+            V3 viewDir=norm(camera*1.0);
+            double shade=0.48+0.52*std::abs(dot(normal,viewDir));
+            QColor color=t.color;
+            color.setRed(std::min(255,int(color.red()*shade)));
+            color.setGreen(std::min(255,int(color.green()*shade)));
+            color.setBlue(std::min(255,int(color.blue()*shade)));
+            painter.setPen(QPen(color.darker(145),0.7));
+            painter.setBrush(color);
+            painter.drawPolygon(polygon);
+        }
+
+        // Tiny axis labels are part of the 3D viewport, not a backing panel.
+        painter.setPen(QColor(245,245,245,225));
+        QFont font=painter.font(); font.setBold(true); font.setPixelSize(11);
+        painter.setFont(font);
+        double depth;
+        painter.drawText(project(X*1.16,depth)+QPointF(-3,4),QStringLiteral("X"));
+        painter.drawText(project(Y*1.16,depth)+QPointF(-3,4),QStringLiteral("Y"));
+        painter.drawText(project(Z*1.16,depth)+QPointF(-3,4),QStringLiteral("Z"));
     }
 
 private:
-    ModelSource *source_ = nullptr;
+    ModelSource *source_=nullptr;
 };
 
 void install_light_direction_overlay(ModelSource *source)
