@@ -76,6 +76,7 @@ struct ModelSource {
     gs_eparam_t *param_shininess = nullptr;
     gs_eparam_t *param_optical_density = nullptr;
     gs_eparam_t *param_illumination_model = nullptr;
+    gs_eparam_t *param_force_lighting = nullptr;
     gs_eparam_t *param_has_ambient = nullptr;
     gs_eparam_t *param_has_specular = nullptr;
     gs_eparam_t *param_has_emissive = nullptr;
@@ -130,6 +131,7 @@ struct ModelSource {
     float light_intensity = 2.7f;
     float ambient_intensity = 0.4f;
     float specular_intensity = 1.0f;
+    bool force_lighting = false;
     bool render_attempt_logged = false;
     bool render_success_logged = false;
     bool render_blocked_logged = false;
@@ -1093,6 +1095,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
+    data->force_lighting = obs_data_get_bool(settings, "force_lighting");
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -1170,6 +1173,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_shininess = gs_effect_get_param_by_name(data->effect, "shininess");
         data->param_optical_density = gs_effect_get_param_by_name(data->effect, "optical_density");
         data->param_illumination_model = gs_effect_get_param_by_name(data->effect, "illumination_model");
+        data->param_force_lighting = gs_effect_get_param_by_name(data->effect, "force_lighting");
         data->param_has_ambient = gs_effect_get_param_by_name(data->effect, "has_ambient");
         data->param_has_specular = gs_effect_get_param_by_name(data->effect, "has_specular");
         data->param_has_emissive = gs_effect_get_param_by_name(data->effect, "has_emissive");
@@ -1197,7 +1201,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_environment_tex || !data->param_environment_intensity || !data->param_use_environment ||
             !data->param_diffuse_tex || !data->param_ambient_color || !data->param_specular_color ||
             !data->param_emissive_color || !data->param_shininess || !data->param_optical_density ||
-            !data->param_illumination_model || !data->param_has_ambient || !data->param_has_specular ||
+            !data->param_illumination_model || !data->param_force_lighting || !data->param_has_ambient || !data->param_has_specular ||
             !data->param_has_emissive || !data->param_has_shininess || !data->param_has_optical_density ||
             !data->param_has_roughness || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture ||
             !data->param_metallic || !data->param_roughness || !data->param_metallic_tex ||
@@ -1284,6 +1288,7 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "light_intensity", 2.7);
         obs_data_set_double(settings, "ambient_intensity", 0.4);
         obs_data_set_double(settings, "specular_intensity", 1.0);
+        obs_data_set_bool(settings, "force_lighting", false);
         obs_data_set_string(settings, "environment_path", "");
         obs_data_set_double(settings, "environment_intensity", 1.0);
     }
@@ -1491,6 +1496,7 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_light_intensity, data->light_intensity);
     gs_effect_set_float(data->param_ambient_intensity, data->ambient_intensity);
     gs_effect_set_float(data->param_specular_intensity, data->specular_intensity);
+    gs_effect_set_float(data->param_force_lighting, data->force_lighting ? 1.0f : 0.0f);
     gs_effect_set_texture(data->param_environment_tex,
                           data->environment_texture ? data->environment_texture : data->fallback_texture);
     gs_effect_set_float(data->param_use_environment, data->environment_texture ? 1.0f : 0.0f);
@@ -1712,6 +1718,7 @@ obs_properties_t *source_properties(void *opaque)
 
     // Lighting: put the main intensity first, followed by light direction.
     obs_properties_t *lighting = obs_properties_create();
+    obs_properties_add_bool(lighting, "force_lighting", "Override MTL Illumination (Force Lighting)");
     obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_x", "Main Light Direction X", -1.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_y", "Main Light Direction Y", -1.0, 1.0, 0.01);
@@ -1767,6 +1774,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "light_intensity", 2.7);
     obs_data_set_default_double(settings, "ambient_intensity", 0.4);
     obs_data_set_default_double(settings, "specular_intensity", 1.0);
+    obs_data_set_default_bool(settings, "force_lighting", false);
     obs_data_set_default_string(settings, "environment_path", "");
     obs_data_set_default_double(settings, "environment_intensity", 1.0);
 }
