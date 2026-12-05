@@ -14,6 +14,7 @@
 #include <QMessageBox>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QImage>
 
 #include <algorithm>
 #include <atomic>
@@ -1069,16 +1070,13 @@ void load_environment_map(ModelSource *data)
          gs_texture_get_width(data->environment_texture), gs_texture_get_height(data->environment_texture));
 }
 
-bool load_model(ModelSource *data, bool show_error_dialog = false)
+bool load_model(ModelSource *data)
 {
     data->mesh = {};
     data->error.clear();
     data->vertex_count = 0;
     if (data->path.empty()) {
         data->error = "No OBJ file has been selected.";
-        if (show_error_dialog)
-            QMessageBox::warning(QApplication::activeWindow(), QStringLiteral("3D Model Source"),
-                                 QStringLiteral("Unable to load the model.\\n\\nNo OBJ file has been selected."));
         return false;
     }
 
@@ -1086,12 +1084,6 @@ bool load_model(ModelSource *data, bool show_error_dialog = false)
     blog(LOG_INFO, "[3D Model Source] Loading OBJ: '%s'", data->path.c_str());
     if (!obj::load(data->path, data->mesh, data->error)) {
         log_obj_load_failure(data->path.c_str(), data->error.c_str());
-        if (show_error_dialog) {
-            const QString message = QStringLiteral("The OBJ model could not be loaded.\\n\\nFile: %1\\n\\nReason: %2")
-                .arg(QString::fromStdString(data->path),
-                     QString::fromStdString(data->error.empty() ? "Unknown OBJ parsing or file error." : data->error));
-            QMessageBox::critical(QApplication::activeWindow(), QStringLiteral("3D Model Source – OBJ Load Error"), message);
-        }
         return false;
     }
 
@@ -1100,18 +1092,13 @@ bool load_model(ModelSource *data, bool show_error_dialog = false)
     if (!upload_mesh(data)) {
         data->error = "The OBJ was parsed, but its GPU buffers or material textures could not be created.";
         log_obj_load_failure(data->path.c_str(), data->error.c_str());
-        if (show_error_dialog) {
-            const QString message = QStringLiteral("The OBJ file was read, but the model could not be uploaded to the GPU.\\n\\nFile: %1\\n\\nReason: %2")
-                .arg(QString::fromStdString(data->path), QString::fromStdString(data->error));
-            QMessageBox::critical(QApplication::activeWindow(), QStringLiteral("3D Model Source – OBJ Load Error"), message);
-        }
         return false;
     }
     return true;
 }
 
 // Must be called while the OBS graphics context is entered.
-bool reload_model_gpu(ModelSource *data, bool show_error_dialog = false)
+bool reload_model_gpu(ModelSource *data)
 {
     if (!data)
         return false;
@@ -1128,7 +1115,7 @@ bool reload_model_gpu(ModelSource *data, bool show_error_dialog = false)
         data->fallback_texture = nullptr;
     }
     data->vertex_count = 0;
-    return load_model(data, show_error_dialog);
+    return load_model(data);
 }
 
 bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
@@ -1144,8 +1131,15 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
     }
 
     obs_enter_graphics();
-    reload_model_gpu(data, true);
+    const bool loaded = reload_model_gpu(data);
     obs_leave_graphics();
+    if (!loaded) {
+        const QString message = QStringLiteral("The OBJ model could not be reloaded.\\n\\nFile: %1\\n\\nReason: %2")
+            .arg(QString::fromStdString(data->path),
+                 QString::fromStdString(data->error.empty() ? "Unknown OBJ loading error." : data->error));
+        QMessageBox::critical(QApplication::activeWindow(),
+                              QStringLiteral("3D Model Source – OBJ Load Error"), message);
+    }
     return false;
 }
 
@@ -1487,8 +1481,15 @@ void source_update(void *opaque, obs_data_t *settings)
         blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
              data->path.empty() ? "(empty)" : data->path.c_str());
         obs_enter_graphics();
-        reload_model_gpu(data, true);
+        const bool loaded = reload_model_gpu(data);
         obs_leave_graphics();
+        if (!loaded) {
+            const QString message = QStringLiteral("The selected OBJ model could not be loaded.\\n\\nFile: %1\\n\\nReason: %2")
+                .arg(QString::fromStdString(data->path),
+                     QString::fromStdString(data->error.empty() ? "Unknown OBJ loading error." : data->error));
+            QMessageBox::critical(QApplication::activeWindow(),
+                                  QStringLiteral("3D Model Source – OBJ Load Error"), message);
+        }
     }
 
     if (data->undo_snapshot)
