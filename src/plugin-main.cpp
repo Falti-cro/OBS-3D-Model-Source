@@ -1290,26 +1290,77 @@ void draw_perspective_guides(ModelSource *data)
         y = data->height * 0.5f + data->position[1] + data->camera_pan_y + py * perspective;
     };
 
-    // Draw as screen-space lines so they remain visible over the model and
-    // extend beyond its silhouette to expose the projected vanishing direction.
+    // Compute the projected vanishing point from each transformed model axis.
+    // Every selected edge in an axis family is drawn through this exact point.
+    auto transform_direction = [&](int axis) {
+        float px = axis == 0 ? data->scale[0] : 0.0f;
+        float py = axis == 1 ? data->scale[1] : 0.0f;
+        float pz = axis == 2 ? data->scale[2] : 0.0f;
+
+        float qy = py * cx - pz * sx;
+        float qz = py * sx + pz * cx;
+        py = qy; pz = qz;
+        float qx = px * cy + pz * sy;
+        qz = -px * sy + pz * cy;
+        px = qx; pz = qz;
+        qx = px * cz - py * sz;
+        qy = px * sz + py * cz;
+        px = qx; py = qy;
+
+        qy = py * coxc - pz * cox;
+        qz = py * cox + pz * coxc;
+        py = qy; pz = qz;
+        qx = px * coyc + pz * coy;
+        qz = -px * coy + pz * coyc;
+        px = qx; pz = qz;
+        qy = py * ct - pz * st;
+        qz = py * st + pz * ct;
+        return std::array<float, 3>{{px, qy, qz}};
+    };
+
+    const float center_x = data->width * 0.5f + data->position[0] + data->camera_pan_x;
+    const float center_y = data->height * 0.5f + data->position[1] + data->camera_pan_y;
     gs_enable_depth_test(false);
     for (int axis = 0; axis < 3; ++axis) {
         if (!data->guide_axis_enabled[axis] || data->guide_edges[axis].empty()) continue;
+
+        const auto direction = transform_direction(axis);
+        const bool finite_vanishing_point = std::abs(direction[2]) > 1.0e-5f;
+        const float vanishing_x = finite_vanishing_point
+            ? center_x + focal * direction[0] / direction[2] : center_x;
+        const float vanishing_y = finite_vanishing_point
+            ? center_y + focal * direction[1] / direction[2] : center_y;
+
         while (gs_effect_loop(solid, "Solid")) {
             gs_render_start(true);
             for (const auto &edge : data->guide_edges[axis]) {
-                float ax, ay, bx, by;
-                project(edge.a, ax, ay);
-                project(edge.b, bx, by);
-                const float dx = bx - ax;
-                const float dy = by - ay;
-                const float length = std::sqrt(dx*dx + dy*dy);
+                const std::array<float, 3> midpoint{{
+                    (edge.a[0] + edge.b[0]) * 0.5f,
+                    (edge.a[1] + edge.b[1]) * 0.5f,
+                    (edge.a[2] + edge.b[2]) * 0.5f
+                }};
+                float anchor_x, anchor_y;
+                project(midpoint, anchor_x, anchor_y);
+
+                float dx = finite_vanishing_point
+                    ? vanishing_x - anchor_x : direction[0];
+                float dy = finite_vanishing_point
+                    ? vanishing_y - anchor_y : direction[1];
+                float length = std::sqrt(dx*dx + dy*dy);
+                if (length < 0.0001f) {
+                    float ax, ay, bx, by;
+                    project(edge.a, ax, ay);
+                    project(edge.b, bx, by);
+                    dx = bx - ax;
+                    dy = by - ay;
+                    length = std::sqrt(dx*dx + dy*dy);
+                }
                 if (length < 0.5f) continue;
                 const float ux = dx / length;
                 const float uy = dy / length;
                 constexpr float extension = 5000.0f;
-                gs_vertex2f(ax - ux * extension, ay - uy * extension);
-                gs_vertex2f(bx + ux * extension, by + uy * extension);
+                gs_vertex2f(anchor_x - ux * extension, anchor_y - uy * extension);
+                gs_vertex2f(anchor_x + ux * extension, anchor_y + uy * extension);
             }
             gs_render_stop(GS_LINES);
         }
