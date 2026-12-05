@@ -1108,42 +1108,32 @@ obs_properties_t *source_properties(void *)
     const char *autorotate_enabled[] = {"autorotate_x", "autorotate_y", "autorotate_z"};
     const char *autorotate_speed[] = {"autorotate_speed_x", "autorotate_speed_y", "autorotate_speed_z"};
 
-    obs_properties_t *object = obs_properties_create();
+    // Keep the transform controls as three peer sections in the source properties.
     obs_properties_t *rotation_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
-        // Add a small visual separator before Y and Z without introducing
-        // another Qt widget or changing the native OBS property controls.
-        if (i > 0) {
-            const char *spacer_name = i == 1 ? "rotation_axis_gap_y" : "rotation_axis_gap_z";
-            obs_properties_add_text(rotation_group, spacer_name, "\u00a0", OBS_TEXT_INFO);
-        }
-
-        // Per axis: angle slider, autorotate switch, then numeric RPM input.
         const std::string rotation_label = std::string("Rotation ") + axes[i];
         obs_properties_add_float_slider(rotation_group, rot[i], rotation_label.c_str(), 0.0, 359.0, 1.0);
 
         const std::string auto_label = std::string("Autorotate ") + axes[i];
         obs_properties_add_bool(rotation_group, autorotate_enabled[i], auto_label.c_str());
 
-        // OBS' native float property controls its own editor width.
         obs_properties_add_float(rotation_group, autorotate_speed[i], "RPM", -60.0, 60.0, 0.1);
     }
-    obs_properties_add_group(object, "rotation_group", "Rotation", OBS_GROUP_NORMAL, rotation_group);
+    obs_properties_add_group(props, "rotation_group", "Rotation", OBS_GROUP_NORMAL, rotation_group);
 
     obs_properties_t *scale_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
         const std::string label = std::string("Scale ") + axes[i];
         obs_properties_add_float_slider(scale_group, scale[i], label.c_str(), 0.01, 10.0, 0.01);
     }
-    obs_properties_add_group(object, "scale_group", "Scale", OBS_GROUP_NORMAL, scale_group);
+    obs_properties_add_group(props, "scale_group", "Scale", OBS_GROUP_NORMAL, scale_group);
 
     obs_properties_t *position_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
         const std::string label = std::string("Position ") + axes[i];
         obs_properties_add_float_slider(position_group, pos[i], label.c_str(), -100.0, 100.0, 0.1);
     }
-    obs_properties_add_group(object, "position_group", "Position", OBS_GROUP_NORMAL, position_group);
-    obs_properties_add_group(props, "object_section", "Object", OBS_GROUP_NORMAL, object);
+    obs_properties_add_group(props, "position_group", "Position", OBS_GROUP_NORMAL, position_group);
 
     // Lighting: put the main intensity first, followed by light direction.
     obs_properties_t *lighting = obs_properties_create();
