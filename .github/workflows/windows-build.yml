@@ -18,20 +18,20 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout plugin
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # Cache the complete OBS 28.1.2 source checkout, including its
       # pinned recursive submodules. The key is stable for this immutable tag.
       - name: Restore OBS source checkout cache
         id: obs-source-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: obs-sdk
           key: obs28-source-28.1.2-windows-2022-v1
 
       - name: Checkout OBS Studio 28.1.2
         if: steps.obs-source-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: obsproject/obs-studio
           ref: 28.1.2
@@ -43,7 +43,7 @@ jobs:
       # Windows runners, so the restored CMake build tree remains reusable.
       - name: Restore OBS build and dependency cache
         id: obs-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             obs-sdk/build64
@@ -96,7 +96,7 @@ jobs:
           Get-ChildItem $artifact | Select-Object Name, Length
 
       - name: Upload two-file artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: OBS-3D-Model-Source-OBS28-windows-x64-${{ env.PLUGIN_BUILD_VERSION }}
           path: artifact/*
