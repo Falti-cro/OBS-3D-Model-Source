@@ -550,15 +550,27 @@ bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
 
     // obs_source_update() changes the shared OBS settings object, but existing
     // OBSPropertiesView widgets are not data-bound. Rebuild the visible controls
-    // after a successful history step so checkboxes and numeric controls reflect
-    // the restored settings instead of retaining their pre-undo widget state.
+    // after every successful history step. Do not walk up from focus here:
+    // RefreshProperties() destroys the focused control, so subsequent Undo
+    // presses may leave focus outside the OBSPropertiesView subtree.
     if (undo_after != undo_before || redo_after != redo_before) {
-        for (QWidget *widget = focus; widget; widget = widget->parentWidget()) {
-            if (std::strcmp(widget->metaObject()->className(), "OBSPropertiesView") == 0) {
-                QMetaObject::invokeMethod(widget, "RefreshProperties", Qt::QueuedConnection);
-                break;
+        QWidget *dialog = QApplication::activeWindow();
+        bool refresh_scheduled = false;
+        if (dialog &&
+            std::strcmp(dialog->metaObject()->className(), "OBSBasicProperties") == 0) {
+            const auto views = dialog->findChildren<QWidget *>();
+            for (QWidget *widget : views) {
+                if (std::strcmp(widget->metaObject()->className(), "OBSPropertiesView") == 0) {
+                    refresh_scheduled =
+                        QMetaObject::invokeMethod(widget, "RefreshProperties", Qt::QueuedConnection);
+                    break;
+                }
             }
         }
+        blog(LOG_INFO,
+             "[3D Model Source][UNDO-DIAG] Properties refresh %s after %s for source='%s'.",
+             refresh_scheduled ? "scheduled" : "NOT FOUND",
+             redo ? "Redo" : "Undo", source_name.c_str());
     }
 
     return true; // Consume only Ctrl+Z / Ctrl+Y while our properties view has focus.
