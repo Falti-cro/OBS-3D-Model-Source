@@ -170,10 +170,31 @@ protected:
 
 UndoRedoEventFilter *undo_redo_event_filter = nullptr;
 
+obs_data_t *create_settings_snapshot(obs_data_t *settings)
+{
+    if (!settings)
+        return obs_data_create();
+
+    // obs_data_get_json() serializes user values, not inherited defaults.
+    // Undo must store the effective value of every property, otherwise a
+    // missing default (for example autorotate_speed_x=1.0) is restored as 0.
+    obs_data_t *snapshot = obs_data_create();
+    obs_data_t *defaults = obs_data_get_defaults(settings);
+    if (defaults) {
+        obs_data_apply(snapshot, defaults);
+        obs_data_release(defaults);
+    }
+    obs_data_apply(snapshot, settings);
+    return snapshot;
+}
+
 std::string serialize_settings(obs_data_t *settings)
 {
-    const char *json = obs_data_get_json(settings);
-    return json ? json : "{}";
+    obs_data_t *snapshot = create_settings_snapshot(settings);
+    const char *json = obs_data_get_json(snapshot);
+    const std::string result = json ? json : "{}";
+    obs_data_release(snapshot);
+    return result;
 }
 
 void register_plugin_source(const char *name)
@@ -912,8 +933,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         }
     }
     obs_leave_graphics();
-    data->undo_snapshot = obs_data_create();
-    obs_data_apply(data->undo_snapshot, settings);
+    data->undo_snapshot = create_settings_snapshot(settings);
     return data;
 }
 
@@ -937,14 +957,14 @@ void source_destroy(void *opaque)
 void source_update(void *opaque, obs_data_t *settings)
 {
     auto *data = static_cast<ModelSource *>(opaque);
+    const bool restoring_snapshot = consume_pending_restore(data->source_name);
     const char *path = obs_data_get_string(settings, "obj_path");
     std::string new_path = path ? path : "";
 
     // OBS' built-in Defaults button resets every setting, including obj_path.
-    // An empty path here means the user reset the numeric controls, not that
-    // the already-loaded model should be unloaded. Preserve and write back the
-    // current path so both the renderer and the properties field keep it.
-    if (new_path.empty() && !data->path.empty()) {
+    // Preserve the loaded model for a normal Defaults reset, but never override
+    // an explicit Undo/Redo snapshot: restoring an empty path must unload it.
+    if (!restoring_snapshot && new_path.empty() && !data->path.empty()) {
         blog(LOG_INFO,
              "[3D Model Source] Defaults reset detected: preserving loaded OBJ '%s'.",
              data->path.c_str());
@@ -953,9 +973,7 @@ void source_update(void *opaque, obs_data_t *settings)
     }
 
     // Snapshot after OBS' Defaults handling has preserved the loaded OBJ path.
-    obs_data_t *new_snapshot = obs_data_create();
-    obs_data_apply(new_snapshot, settings);
-    const bool restoring_snapshot = consume_pending_restore(data->source_name);
+    obs_data_t *new_snapshot = create_settings_snapshot(settings);
     if (data->undo_snapshot && !restoring_snapshot &&
         !slider_edit_active(data->source_name))
         record_settings_change(data, data->undo_snapshot, new_snapshot);
