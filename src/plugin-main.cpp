@@ -1418,7 +1418,9 @@ void draw_perspective_guides(ModelSource *data)
                 const float ny = dx;
                 const float anchor_x = (ax + bx) * 0.5f;
                 const float anchor_y = (ay + by) * 0.5f;
-                const std::array<float, 3> anchor_view{{(avx + bvx) * 0.5f, (avy + bvy) * 0.5f, (avz + bvz) * 0.5f}};
+                const std::array<float, 3> midpoint{{(a[0] + b[0]) * 0.5f, (a[1] + b[1]) * 0.5f, (a[2] + b[2]) * 0.5f}};
+                float depth_anchor_x, depth_anchor_y, depth_view_x, depth_view_y, depth_view_z;
+                project(midpoint, depth_anchor_x, depth_anchor_y, depth_view_x, depth_view_y, depth_view_z);
                 const auto axis_view = transform_direction(axis);
                 const float x1 = anchor_x - dx * extension;
                 const float y1 = anchor_y - dy * extension;
@@ -1429,7 +1431,7 @@ void draw_perspective_guides(ModelSource *data)
                 // three times thicker than the existing three-pixel guides.
                 while (gs_effect_loop(solid, "Solid")) {
                     gs_effect_set_vec4(color_param, &cyan);
-                    draw_depth_line(anchor_x, anchor_y, anchor_view[0], anchor_view[1], anchor_view[2],
+                    draw_depth_line(depth_anchor_x, depth_anchor_y, depth_view_x, depth_view_y, depth_view_z,
                                     axis_view, x1, y1, x2, y2, -4, 4);
                 }
             }
