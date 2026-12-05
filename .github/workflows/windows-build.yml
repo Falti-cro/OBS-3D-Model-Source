@@ -78,26 +78,24 @@ jobs:
       - name: Build plugin
         run: cmake --build build-plugin --config Release
 
-      - name: Stage two-file diagnostic package
+      - name: Stage complete OBS plugin package
         shell: pwsh
         run: |
           $stage = Join-Path $pwd "stage"
-          $artifact = Join-Path $pwd "artifact"
           cmake --install build-plugin --config Release --prefix $stage
-          New-Item -ItemType Directory -Force -Path $artifact | Out-Null
 
           $dll = Join-Path $stage "obs-plugins/64bit/obs-3d-model-source.dll"
           $shader = Join-Path $stage "data/obs-plugins/obs-3d-model-source/effects/model.effect"
           if (!(Test-Path $dll)) { throw "Plugin DLL not found: $dll" }
           if (!(Test-Path $shader)) { throw "Shader not found: $shader" }
 
-          Copy-Item $dll (Join-Path $artifact "obs-3d-model-source.dll")
-          Copy-Item $shader (Join-Path $artifact "model.effect")
-          Get-ChildItem $artifact | Select-Object Name, Length
+          Get-ChildItem $stage -Recurse -File | ForEach-Object {
+            Write-Host ($_.FullName.Substring($stage.Length + 1))
+          }
 
-      - name: Upload two-file artifact
+      - name: Upload complete plugin package
         uses: actions/upload-artifact@v6
         with:
           name: OBS-3D-Model-Source-OBS28-windows-x64-${{ env.PLUGIN_BUILD_VERSION }}
-          path: artifact/*
+          path: stage/**
           if-no-files-found: error
