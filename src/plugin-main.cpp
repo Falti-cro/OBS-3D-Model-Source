@@ -253,6 +253,7 @@ void record_settings_change(ModelSource *data, obs_data_t *before, obs_data_t *a
     entry.after_json = serialize_settings(after);
     if (entry.before_json == entry.after_json) return;
 
+    const std::string changed_key = entry.key;
     std::lock_guard<std::mutex> lock(history_mutex);
     // Every OBS property update is a separate undo step. In particular, do
     // not merge rapid slider updates: each emitted value must be undoable.
@@ -267,7 +268,7 @@ void record_settings_change(ModelSource *data, obs_data_t *before, obs_data_t *a
                                       }),
                        redo_history.end());
     blog(LOG_INFO, "[3D Model Source][UNDO-DIAG] Recorded change: source='%s', key='%s', undo_entries=%zu.",
-         name.c_str(), entry.key.c_str(),
+         name.c_str(), changed_key.c_str(),
          static_cast<size_t>(std::count_if(undo_history.begin(), undo_history.end(),
              [&name](const SettingsHistoryEntry &item) { return item.source_name == name; })));
 }
