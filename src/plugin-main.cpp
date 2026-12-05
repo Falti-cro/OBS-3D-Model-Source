@@ -339,7 +339,16 @@ std::string focused_plugin_properties_source(QWidget *focus)
     const QString title = dialog->windowTitle();
     std::lock_guard<std::mutex> lock(source_names_mutex);
     for (const auto &name : plugin_source_names) {
-        if (!name.empty() && title.contains(QString::fromUtf8(name.c_str()), Qt::CaseSensitive))
+        if (name.empty())
+            continue;
+
+        // OBS encloses the source name in single quotes in this dialog title.
+        // Match the complete quoted name: an instance named "Model 2" must
+        // never be mistaken for another instance named "Model".
+        const QString quoted_name = QStringLiteral("'") +
+                                    QString::fromUtf8(name.c_str()) +
+                                    QStringLiteral("'");
+        if (title.contains(quoted_name, Qt::CaseSensitive))
             return name;
     }
     return {};
