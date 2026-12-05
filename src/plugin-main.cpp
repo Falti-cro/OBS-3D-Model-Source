@@ -23,8 +23,10 @@
 
 #include "obj-loader.hpp"
 
+// Plugin logging is intentionally disabled for normal OBS sessions.
+#define blog(...) do { if (false) blog(__VA_ARGS__); } while (0)
+
 OBS_DECLARE_MODULE()
-OBS_MODULE_USE_DEFAULT_LOCALE("obs-3d-model-source", "en-US")
 
 namespace {
 struct ModelSource {
@@ -813,6 +815,39 @@ void load_model(ModelSource *data)
         blog(LOG_ERROR, "[3D Model Source] OBJ parsed, but GPU upload failed.");
 }
 
+// Must be called while the OBS graphics context is entered.
+void reload_model_gpu(ModelSource *data)
+{
+    if (!data)
+        return;
+
+    for (auto &material : data->render_materials) {
+        if (material.vertex_buffer) gs_vertexbuffer_destroy(material.vertex_buffer);
+        if (material.texture) gs_texture_destroy(material.texture);
+        if (material.metallic_texture) gs_texture_destroy(material.metallic_texture);
+        if (material.roughness_texture) gs_texture_destroy(material.roughness_texture);
+    }
+    data->render_materials.clear();
+    if (data->fallback_texture) {
+        gs_texture_destroy(data->fallback_texture);
+        data->fallback_texture = nullptr;
+    }
+    data->vertex_count = 0;
+    load_model(data);
+}
+
+bool reload_obj_clicked(void *priv, obs_properties_t *, obs_property_t *)
+{
+    auto *data = static_cast<ModelSource *>(priv);
+    if (!data)
+        return false;
+
+    obs_enter_graphics();
+    reload_model_gpu(data);
+    obs_leave_graphics();
+    return false;
+}
+
 void *source_create(obs_data_t *settings, obs_source_t *source)
 {
     auto *data = new ModelSource();
@@ -1093,16 +1128,7 @@ void source_update(void *opaque, obs_data_t *settings)
         blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
              data->path.empty() ? "(empty)" : data->path.c_str());
         obs_enter_graphics();
-        for (auto &material : data->render_materials) {
-            if (material.vertex_buffer) gs_vertexbuffer_destroy(material.vertex_buffer);
-            if (material.texture) gs_texture_destroy(material.texture);
-            if (material.metallic_texture) gs_texture_destroy(material.metallic_texture);
-            if (material.roughness_texture) gs_texture_destroy(material.roughness_texture);
-        }
-        data->render_materials.clear();
-        if (data->fallback_texture) { gs_texture_destroy(data->fallback_texture); data->fallback_texture = nullptr; }
-        data->vertex_count = 0;
-        load_model(data);
+        reload_model_gpu(data);
         obs_leave_graphics();
     }
 
@@ -1381,13 +1407,18 @@ void source_render(void *opaque, gs_effect_t *)
     // own cropped intermediate-texture quad after this callback returns.
     gs_set_cull_mode(caller_cull_mode);
 }
-obs_properties_t *source_properties(void *)
+obs_properties_t *source_properties(void *opaque)
 {
+    auto *data = static_cast<ModelSource *>(opaque);
     obs_properties_t *props = obs_properties_create();
 
     // File paths use short labels; OBS places each path editor beside its label.
     obs_properties_add_path(props, "obj_path", "OBJ", OBS_PATH_FILE,
                             "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
+    // Selecting an unchanged path does not generate an OBS settings update.
+    // Provide an explicit action to reload changed file contents at that path.
+    obs_properties_add_button2(props, "reload_obj", "Reload OBJ",
+                               reload_obj_clicked, data);
     obs_properties_add_path(props, "environment_path", "Env Map", OBS_PATH_FILE,
                             "Image files (*.png *.jpg *.jpeg *.bmp);;All files (*.*)", nullptr);
 

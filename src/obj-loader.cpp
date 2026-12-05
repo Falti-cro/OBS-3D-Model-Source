@@ -11,6 +11,9 @@
 #include <unordered_map>
 #include <vector>
 
+// Plugin logging is intentionally disabled for normal OBS sessions.
+#define blog(...) do { if (false) blog(__VA_ARGS__); } while (0)
+
 namespace obj {
 namespace {
 struct Ref { int p = 0, t = 0, n = 0; };
