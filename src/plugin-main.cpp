@@ -2080,9 +2080,9 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_light_intensity, data->light_intensity);
     // Convert the point light from model-local coordinates into the same
     // camera-space coordinates used by VSModel.
-    float plx = data->point_light_position[0] * 180.0f * data->scale[0];
-    float ply = data->point_light_position[1] * 180.0f * data->scale[1];
-    float plz = data->point_light_position[2] * 180.0f * data->scale[2];
+    float plx = data->point_light_position[0] * data->scale[0];
+    float ply = data->point_light_position[1] * data->scale[1];
+    float plz = data->point_light_position[2] * data->scale[2];
     auto rotate_point = [&](float &x, float &y, float &z, float angle, int axis) {
         const float sn = std::sin(angle), cs = std::cos(angle);
         if (axis == 0) { const float ny = y * cs - z * sn; z = y * sn + z * cs; y = ny; }
@@ -2179,10 +2179,11 @@ void source_render(void *opaque, gs_effect_t *)
                 for (int i = 0; i < segments; ++i) {
                     const float a0 = 6.28318530718f * i / segments;
                     const float a1 = 6.28318530718f * (i + 1) / segments;
-                    gs_vertex2f(screen_x + std::cos(a0) * 8.0f, screen_y + std::sin(a0) * 8.0f);
-                    gs_vertex2f(screen_x + std::cos(a1) * 8.0f, screen_y + std::sin(a1) * 8.0f);
-                    gs_vertex2f(screen_x + std::cos(a0) * 13.0f, screen_y + std::sin(a0) * 13.0f);
-                    gs_vertex2f(screen_x + std::cos(a1) * 13.0f, screen_y + std::sin(a1) * 13.0f);
+                    // Six times the original marker diameter.
+                    gs_vertex2f(screen_x + std::cos(a0) * 48.0f, screen_y + std::sin(a0) * 48.0f);
+                    gs_vertex2f(screen_x + std::cos(a1) * 48.0f, screen_y + std::sin(a1) * 48.0f);
+                    gs_vertex2f(screen_x + std::cos(a0) * 78.0f, screen_y + std::sin(a0) * 78.0f);
+                    gs_vertex2f(screen_x + std::cos(a1) * 78.0f, screen_y + std::sin(a1) * 78.0f);
                 }
                 gs_render_stop(GS_LINES);
             }
