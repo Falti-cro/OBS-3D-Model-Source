@@ -11,6 +11,9 @@
 #include <QPainter>
 #include <QTimer>
 #include <QPointer>
+#include <QMessageBox>
+#include <QFileInfo>
+#include <QImageReader>
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +30,14 @@
 #include "obj-loader.hpp"
 
 // Plugin logging is intentionally disabled for normal OBS sessions.
+#undef blog
+namespace {
+void log_obj_load_failure(const char *path, const char *reason)
+{
+    blog(LOG_ERROR, "[3D Model Source] Failed to load OBJ '%s': %s",
+         path ? path : "(not set)", reason && *reason ? reason : "Unknown loading error");
+}
+}
 #define blog(...) do { if (false) blog(__VA_ARGS__); } while (0)
 
 OBS_DECLARE_MODULE()
@@ -1005,55 +1016,105 @@ bool upload_mesh(ModelSource *data)
          data->render_materials.size(), data->vertex_count);
     return !data->render_materials.empty();
 }
+bool is_supported_environment_image(const std::string &path, QString &reason)
+{
+    const QFileInfo fileInfo(QString::fromStdString(path));
+    const QString extension = fileInfo.suffix().toLower();
+    if (extension != QStringLiteral("png") &&
+        extension != QStringLiteral("jpg") &&
+        extension != QStringLiteral("jpeg") &&
+        extension != QStringLiteral("bmp")) {
+        reason = QStringLiteral("Supported formats are PNG, JPG, JPEG and BMP.");
+        return false;
+    }
+
+    QImageReader reader(fileInfo.filePath());
+    if (!reader.canRead()) {
+        reason = QStringLiteral("The selected file is not a readable image: %1")
+                     .arg(reader.errorString());
+        return false;
+    }
+    const QImage image = reader.read();
+    if (image.isNull()) {
+        reason = QStringLiteral("The selected file could not be decoded as an image: %1")
+                     .arg(reader.errorString());
+        return false;
+    }
+    return true;
+}
+
 void load_environment_map(ModelSource *data)
 {
     if (!data) return;
-    if (data->environment_texture) {
-        gs_texture_destroy(data->environment_texture);
-        data->environment_texture = nullptr;
-    }
     if (data->environment_path.empty()) {
+        if (data->environment_texture) {
+            gs_texture_destroy(data->environment_texture);
+            data->environment_texture = nullptr;
+        }
         blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] No environment map selected; image-based reflections disabled.");
         return;
     }
+
     blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] Loading equirectangular image: '%s'.", data->environment_path.c_str());
-    data->environment_texture = gs_texture_create_from_file(data->environment_path.c_str());
-    if (!data->environment_texture) {
-        blog(LOG_ERROR, "[3D Model Source][ENVIRONMENT] FAILED to load '%s'. Use a supported PNG or JPEG image.", data->environment_path.c_str());
+    gs_texture_t *new_texture = gs_texture_create_from_file(data->environment_path.c_str());
+    if (!new_texture) {
+        blog(LOG_ERROR, "[3D Model Source][ENVIRONMENT] FAILED to load '%s'.", data->environment_path.c_str());
         return;
     }
+
+    if (data->environment_texture)
+        gs_texture_destroy(data->environment_texture);
+    data->environment_texture = new_texture;
     blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] Loaded '%s' (%ux%u).", data->environment_path.c_str(),
          gs_texture_get_width(data->environment_texture), gs_texture_get_height(data->environment_texture));
 }
 
-void load_model(ModelSource *data)
+bool load_model(ModelSource *data, bool show_error_dialog = false)
 {
     data->mesh = {};
     data->error.clear();
     data->vertex_count = 0;
     if (data->path.empty()) {
-        blog(LOG_WARNING, "[3D Model Source] No OBJ path configured; nothing to load.");
-        return;
+        data->error = "No OBJ file has been selected.";
+        if (show_error_dialog)
+            QMessageBox::warning(QApplication::activeWindow(), QStringLiteral("3D Model Source"),
+                                 QStringLiteral("Unable to load the model.\\n\\nNo OBJ file has been selected."));
+        return false;
     }
 
     blog(LOG_INFO, "");
     blog(LOG_INFO, "[3D Model Source] Loading OBJ: '%s'", data->path.c_str());
     if (!obj::load(data->path, data->mesh, data->error)) {
-        blog(LOG_ERROR, "[3D Model Source] OBJ LOAD FAILED: %s", data->error.c_str());
-        return;
+        log_obj_load_failure(data->path.c_str(), data->error.c_str());
+        if (show_error_dialog) {
+            const QString message = QStringLiteral("The OBJ model could not be loaded.\\n\\nFile: %1\\n\\nReason: %2")
+                .arg(QString::fromStdString(data->path),
+                     QString::fromStdString(data->error.empty() ? "Unknown OBJ parsing or file error." : data->error));
+            QMessageBox::critical(QApplication::activeWindow(), QStringLiteral("3D Model Source – OBJ Load Error"), message);
+        }
+        return false;
     }
 
     blog(LOG_INFO, "[3D Model Source] OBJ parsed successfully: %zu triangle vertices.",
          data->mesh.vertices.size());
-    if (!upload_mesh(data))
-        blog(LOG_ERROR, "[3D Model Source] OBJ parsed, but GPU upload failed.");
+    if (!upload_mesh(data)) {
+        data->error = "The OBJ was parsed, but its GPU buffers or material textures could not be created.";
+        log_obj_load_failure(data->path.c_str(), data->error.c_str());
+        if (show_error_dialog) {
+            const QString message = QStringLiteral("The OBJ file was read, but the model could not be uploaded to the GPU.\\n\\nFile: %1\\n\\nReason: %2")
+                .arg(QString::fromStdString(data->path), QString::fromStdString(data->error));
+            QMessageBox::critical(QApplication::activeWindow(), QStringLiteral("3D Model Source – OBJ Load Error"), message);
+        }
+        return false;
+    }
+    return true;
 }
 
 // Must be called while the OBS graphics context is entered.
-void reload_model_gpu(ModelSource *data)
+bool reload_model_gpu(ModelSource *data, bool show_error_dialog = false)
 {
     if (!data)
-        return;
+        return false;
 
     for (auto &material : data->render_materials) {
         if (material.vertex_buffer) gs_vertexbuffer_destroy(material.vertex_buffer);
@@ -1067,7 +1128,7 @@ void reload_model_gpu(ModelSource *data)
         data->fallback_texture = nullptr;
     }
     data->vertex_count = 0;
-    load_model(data);
+    return load_model(data, show_error_dialog);
 }
 
 bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
@@ -1076,8 +1137,14 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
     if (!data)
         return false;
 
+    if (data->mesh.vertices.empty() || data->render_materials.empty()) {
+        QMessageBox::warning(QApplication::activeWindow(), QStringLiteral("3D Model Source"),
+            QStringLiteral("No OBJ model is currently loaded.\\n\\nSelect a valid Model File (OBJ) before using Reload Model."));
+        return false;
+    }
+
     obs_enter_graphics();
-    reload_model_gpu(data);
+    reload_model_gpu(data, true);
     obs_leave_graphics();
     return false;
 }
@@ -1314,6 +1381,22 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "environment_intensity", 1.0);
     }
 
+    // Reject invalid environment-map selections before changing the active path.
+    // Keep the previous valid map selected and loaded if the user picks a non-image.
+    const char *requested_environment = obs_data_get_string(settings, "environment_path");
+    const std::string requested_environment_path = requested_environment ? requested_environment : "";
+    if (!restoring_snapshot && requested_environment_path != data->environment_path &&
+        !requested_environment_path.empty()) {
+        QString validation_error;
+        if (!is_supported_environment_image(requested_environment_path, validation_error)) {
+            const QString message = QStringLiteral("The Environment Map was not changed.\\n\\nFile: %1\\n\\n%2")
+                .arg(QString::fromStdString(requested_environment_path), validation_error);
+            QMessageBox::warning(QApplication::activeWindow(),
+                                 QStringLiteral("3D Model Source – Invalid Environment Map"), message);
+            obs_data_set_string(settings, "environment_path", data->environment_path.c_str());
+        }
+    }
+
     // Snapshot after new-file defaults have been applied. This keeps Undo/Redo
     // consistent: undo restores the previous model and its exact parameters.
     obs_data_t *new_snapshot = create_settings_snapshot(settings);
@@ -1404,7 +1487,7 @@ void source_update(void *opaque, obs_data_t *settings)
         blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
              data->path.empty() ? "(empty)" : data->path.c_str());
         obs_enter_graphics();
-        reload_model_gpu(data);
+        reload_model_gpu(data, true);
         obs_leave_graphics();
     }
 
