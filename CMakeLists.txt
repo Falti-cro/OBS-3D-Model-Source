@@ -15,7 +15,7 @@ endif()
 # install component. Use the checked-out OBS source headers plus generated
 # configuration headers, and link against the import library produced by OBS.
 set(OBS_SOURCE_INCLUDE_DIR "${OBS_SDK_ROOT}/libobs")
-set(OBS_FRONTEND_API_INCLUDE_DIR "${OBS_SDK_ROOT}/frontend/api")
+set(OBS_FRONTEND_API_INCLUDE_DIR "${OBS_SDK_ROOT}/UI/obs-frontend-api")
 set(OBS_GENERATED_INCLUDE_DIR "${OBS_SDK_ROOT}/build64/config")
 if(NOT EXISTS "${OBS_SOURCE_INCLUDE_DIR}/obs-module.h")
   message(FATAL_ERROR "OBS headers not found at ${OBS_SOURCE_INCLUDE_DIR}")
@@ -37,8 +37,8 @@ endif()
 
 find_library(OBS_FRONTEND_API_LIBRARY NAMES obs-frontend-api
   HINTS
-    "${OBS_SDK_ROOT}/build64/frontend/api/Release"
-    "${OBS_SDK_ROOT}/build64/frontend/api"
+    "${OBS_SDK_ROOT}/build64/UI/obs-frontend-api/Release"
+    "${OBS_SDK_ROOT}/build64/UI/obs-frontend-api"
     "${OBS_SDK_ROOT}/build64/install/bin/64bit"
     "${OBS_SDK_ROOT}/build64/install/lib")
 if(NOT OBS_FRONTEND_API_LIBRARY)
