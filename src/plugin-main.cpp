@@ -123,9 +123,9 @@ struct ModelSource {
     float camera_fov = 53.13f;
     float camera_pan_x = 0.0f;
     float camera_pan_y = 0.0f;
-    float light_direction[3] = {-0.4f, 0.7f, -0.6f};
-    float light_intensity = 1.0f;
-    float ambient_intensity = 0.18f;
+    float light_direction[3] = {-0.4f, 0.7f, 0.4f};
+    float light_intensity = 2.7f;
+    float ambient_intensity = 0.4f;
     float specular_intensity = 1.0f;
     bool render_attempt_logged = false;
     bool render_success_logged = false;
@@ -1038,13 +1038,53 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_string(settings, "obj_path", data->path.c_str());
     }
 
-    // Snapshot after OBS' Defaults handling has preserved the loaded OBJ path.
+    const bool path_changed = new_path != data->path;
+
+    // A genuinely new OBJ path starts with clean source parameters. A reload
+    // of the same path never enters this branch, and Undo/Redo restores its
+    // exact historical settings without applying defaults.
+    if (path_changed && !restoring_snapshot && !new_path.empty()) {
+        obs_data_set_double(settings, "position_x", 0.0);
+        obs_data_set_double(settings, "position_y", 0.0);
+        obs_data_set_double(settings, "position_z", 0.0);
+        obs_data_set_double(settings, "rotation_x", 180.0);
+        obs_data_set_double(settings, "rotation_y", 0.0);
+        obs_data_set_double(settings, "rotation_z", 0.0);
+        obs_data_set_bool(settings, "autorotate_x", false);
+        obs_data_set_bool(settings, "autorotate_y", false);
+        obs_data_set_bool(settings, "autorotate_z", false);
+        obs_data_set_double(settings, "autorotate_speed_x", 1.0);
+        obs_data_set_double(settings, "autorotate_speed_y", 1.0);
+        obs_data_set_double(settings, "autorotate_speed_z", 1.0);
+        obs_data_set_double(settings, "scale_x", 1.0);
+        obs_data_set_double(settings, "scale_y", 1.0);
+        obs_data_set_double(settings, "scale_z", 1.0);
+        obs_data_set_double(settings, "camera_orbit_x", 0.0);
+        obs_data_set_double(settings, "camera_orbit_y", 0.0);
+        obs_data_set_double(settings, "camera_zoom", 2.0);
+        obs_data_set_double(settings, "camera_height", 0.0);
+        obs_data_set_double(settings, "camera_tilt", 0.0);
+        obs_data_set_double(settings, "camera_fov", 53.13);
+        obs_data_set_double(settings, "camera_pan_x", 0.0);
+        obs_data_set_double(settings, "camera_pan_y", 0.0);
+        obs_data_set_double(settings, "light_x", -0.4);
+        obs_data_set_double(settings, "light_y", 0.7);
+        obs_data_set_double(settings, "light_z", 0.4);
+        obs_data_set_double(settings, "light_intensity", 2.7);
+        obs_data_set_double(settings, "ambient_intensity", 0.4);
+        obs_data_set_double(settings, "specular_intensity", 1.0);
+        obs_data_set_string(settings, "environment_path", "");
+        obs_data_set_double(settings, "environment_intensity", 1.0);
+        environment_path_changed = true;
+    }
+
+    // Snapshot after new-file defaults have been applied. This keeps Undo/Redo
+    // consistent: undo restores the previous model and its exact parameters.
     obs_data_t *new_snapshot = create_settings_snapshot(settings);
     if (data->undo_snapshot && !restoring_snapshot &&
         !slider_edit_active(data->source_name))
         record_settings_change(data, data->undo_snapshot, new_snapshot);
 
-    const bool path_changed = new_path != data->path;
     data->path = new_path;
     const char *environment_setting = obs_data_get_string(settings, "environment_path");
     const std::string new_environment_path = environment_setting ? environment_setting : "";
@@ -1461,13 +1501,13 @@ obs_properties_t *source_properties(void *opaque)
 
     // Lighting: put the main intensity first, followed by light direction.
     obs_properties_t *lighting = obs_properties_create();
-    obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 3.0, 0.01);
+    obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_x", "Main Light Direction X", -1.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_y", "Main Light Direction Y", -1.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "light_z", "Main Light Direction Z", -1.0, 1.0, 0.01);
-    obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 1.0, 0.01);
-    obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 10.0, 0.01);
-    obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Reflection Intensity", 0.0, 5.0, 0.01);
+    obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 3.0, 0.01);
+    obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 20.0, 0.01);
+    obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Reflection Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_group(props, "lighting_section", "Lighting", OBS_GROUP_NORMAL, lighting);
 
     // Camera section: orbit controls intentionally deferred; keep only zoom and pan.
@@ -1512,18 +1552,20 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "camera_pan_y", 0.0);
     obs_data_set_default_double(settings, "light_x", -0.4);
     obs_data_set_default_double(settings, "light_y", 0.7);
-    obs_data_set_default_double(settings, "light_z", -0.6);
-    obs_data_set_default_double(settings, "light_intensity", 1.0);
-    obs_data_set_default_double(settings, "ambient_intensity", 0.18);
+    obs_data_set_default_double(settings, "light_z", 0.4);
+    obs_data_set_default_double(settings, "light_intensity", 2.7);
+    obs_data_set_default_double(settings, "ambient_intensity", 0.4);
     obs_data_set_default_double(settings, "specular_intensity", 1.0);
     obs_data_set_default_string(settings, "environment_path", "");
     obs_data_set_default_double(settings, "environment_intensity", 1.0);
 }
 }
 
+#undef blog
+
 bool obs_module_load(void)
 {
-    blog(LOG_INFO, "[3D Model Source] Plugin build version: %s", PLUGIN_BUILD_VERSION);
+    blog(LOG_INFO, "[3D Model Source] loaded version %s", PLUGIN_BUILD_VERSION);
     install_plugin_undo_redo_filter();
     static obs_source_info info = {};
     info.id = "obs_3d_model_source";
@@ -1539,7 +1581,6 @@ bool obs_module_load(void)
     info.get_properties = source_properties;
     info.video_render = source_render;
     obs_register_source(&info);
-    blog(LOG_INFO, "[obs-3d-model-source] registered real-time OBJ 3D source");
     return true;
 }
 
