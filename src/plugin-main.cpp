@@ -10,6 +10,7 @@
 #include <QSlider>
 #include <QPainter>
 #include <QTimer>
+#include <QPointer>
 
 #include <algorithm>
 #include <atomic>
@@ -164,18 +165,23 @@ class LightDirectionOverlay final : public QWidget {
     }
 
 public:
-    LightDirectionOverlay(ModelSource *source,QWidget *parent)
-        : QWidget(parent),source_(source)
+    LightDirectionOverlay(ModelSource *source,QWidget *preview,QWidget *dialog)
+        : QWidget(dialog),source_(source),preview_(preview)
     {
         setObjectName(QStringLiteral("3dModelLightDirectionOverlay"));
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_NoSystemBackground);
+        setAutoFillBackground(false);
+        setStyleSheet(QStringLiteral("background: transparent;"));
         setFixedSize(172,172);
         auto *timer=new QTimer(this);
         connect(timer,&QTimer::timeout,this,[this]() {
-            if(parentWidget())
-                move(std::max(8,parentWidget()->width()-width()-8),8);
+            if(parentWidget() && preview_) {
+                const QPoint topRight=preview_->mapTo(parentWidget(),
+                    QPoint(preview_->width()-width()-8,8));
+                move(topRight);
+            }
             update();
         });
         timer->start(33);
@@ -263,9 +269,15 @@ protected:
                            height()*0.54-focal*dot(p,up)/denom);
         };
         for(auto &t:tris) t.depth=(dot(t.a,camera)+dot(t.b,camera)+dot(t.c,camera))/3.0;
-        std::sort(tris.begin(),tris.end(),[](const Triangle&a,const Triangle&b){return a.depth>b.depth;});
+        // Painter's algorithm: draw distant triangles first, near triangles last.
+        std::sort(tris.begin(),tris.end(),[](const Triangle&a,const Triangle&b){return a.depth<b.depth;});
 
         QPainter painter(this);
+        // Explicitly erase the previous frame to transparent. Without this,
+        // translucent child widgets can accumulate old arrow positions.
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(rect(),Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         painter.setRenderHint(QPainter::Antialiasing,true);
         painter.setRenderHint(QPainter::SmoothPixmapTransform,true);
         for(const auto &t:tris) {
@@ -296,6 +308,7 @@ protected:
 
 private:
     ModelSource *source_=nullptr;
+    QPointer<QWidget> preview_;
 };
 
 void install_light_direction_overlay(ModelSource *source)
@@ -317,9 +330,12 @@ void install_light_direction_overlay(ModelSource *source)
         for (QWidget *display : children) {
             if (std::strcmp(display->metaObject()->className(), "OBSQTDisplay") != 0)
                 continue;
-            auto *overlay = display->findChild<LightDirectionOverlay *>(
+            // Parent the overlay to the ordinary properties dialog, not the
+            // native OBSQTDisplay surface. This lets Qt composite its alpha
+            // over the live preview instead of showing an opaque black child.
+            auto *overlay = dialog->findChild<LightDirectionOverlay *>(
                 QStringLiteral("3dModelLightDirectionOverlay"));
-            if (!overlay) overlay = new LightDirectionOverlay(source, display);
+            if (!overlay) overlay = new LightDirectionOverlay(source, display, dialog);
             overlay->show();
             overlay->raise();
             return;
