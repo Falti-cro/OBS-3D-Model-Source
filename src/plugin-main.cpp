@@ -1126,7 +1126,7 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
 
     if (data->mesh.vertices.empty() || data->render_materials.empty()) {
         QMessageBox::warning(QApplication::activeWindow(), QStringLiteral("3D Model Source"),
-            QStringLiteral("No OBJ model is currently loaded.\\n\\nSelect a valid Model File (OBJ) before using Reload Model."));
+            QStringLiteral("No OBJ model is currently loaded.\n\nSelect a valid Model File (OBJ) before using Reload Model."));
         return false;
     }
 
@@ -1134,7 +1134,7 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
     const bool loaded = reload_model_gpu(data);
     obs_leave_graphics();
     if (!loaded) {
-        const QString message = QStringLiteral("The OBJ model could not be reloaded.\\n\\nFile: %1\\n\\nReason: %2")
+        const QString message = QStringLiteral("The OBJ model could not be reloaded.\n\nFile: %1\n\nReason: %2")
             .arg(QString::fromStdString(data->path),
                  QString::fromStdString(data->error.empty() ? "Unknown OBJ loading error." : data->error));
         QMessageBox::critical(QApplication::activeWindow(),
@@ -1383,7 +1383,7 @@ void source_update(void *opaque, obs_data_t *settings)
         !requested_environment_path.empty()) {
         QString validation_error;
         if (!is_supported_environment_image(requested_environment_path, validation_error)) {
-            const QString message = QStringLiteral("The Environment Map was not changed.\\n\\nFile: %1\\n\\n%2")
+            const QString message = QStringLiteral("The Environment Map was not changed.\n\nFile: %1\n\n%2")
                 .arg(QString::fromStdString(requested_environment_path), validation_error);
             QMessageBox::warning(QApplication::activeWindow(),
                                  QStringLiteral("3D Model Source – Invalid Environment Map"), message);
@@ -1484,7 +1484,7 @@ void source_update(void *opaque, obs_data_t *settings)
         const bool loaded = reload_model_gpu(data);
         obs_leave_graphics();
         if (!loaded) {
-            const QString message = QStringLiteral("The selected OBJ model could not be loaded.\\n\\nFile: %1\\n\\nReason: %2")
+            const QString message = QStringLiteral("The selected OBJ model could not be loaded.\n\nFile: %1\n\nReason: %2")
                 .arg(QString::fromStdString(data->path),
                      QString::fromStdString(data->error.empty() ? "Unknown OBJ loading error." : data->error));
             QMessageBox::critical(QApplication::activeWindow(),
