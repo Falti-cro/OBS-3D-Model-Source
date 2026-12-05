@@ -1191,14 +1191,14 @@ void build_guide_edges(ModelSource *data)
         candidates[axis].push_back(edge);
     }
 
-    // At most three spatially distinct, long, meaningful edges per axis.
-    // The total guide count is therefore capped at nine.
+    // At most nine spatially distinct, long, meaningful edges per axis.
+    // The total guide count is therefore capped at twenty-seven.
     for (int axis = 0; axis < 3; ++axis) {
         auto &list = candidates[axis];
         std::sort(list.begin(), list.end(), [](const EdgeInfo &a, const EdgeInfo &b) {
             return a.length > b.length;
         });
-        std::array<std::array<float, 3>, 3> selected_midpoints{};
+        std::array<std::array<float, 3>, 9> selected_midpoints{};
         size_t selected = 0;
         for (const auto &edge : list) {
             const std::array<float, 3> midpoint{{
@@ -1219,7 +1219,7 @@ void build_guide_edges(ModelSource *data)
             if (!separated) continue;
             data->guide_edges[axis].push_back({edge.a, edge.b});
             selected_midpoints[selected++] = midpoint;
-            if (selected == 3) break;
+            if (selected == 9) break;
         }
     }
 }
@@ -1332,7 +1332,6 @@ void draw_perspective_guides(ModelSource *data)
             ? center_y + focal * direction[1] / direction[2] : center_y;
 
         while (gs_effect_loop(solid, "Solid")) {
-            gs_render_start(true);
             for (const auto &edge : data->guide_edges[axis]) {
                 const std::array<float, 3> midpoint{{
                     (edge.a[0] + edge.b[0]) * 0.5f,
@@ -1359,10 +1358,25 @@ void draw_perspective_guides(ModelSource *data)
                 const float ux = dx / length;
                 const float uy = dy / length;
                 constexpr float extension = 5000.0f;
-                gs_vertex2f(anchor_x - ux * extension, anchor_y - uy * extension);
-                gs_vertex2f(anchor_x + ux * extension, anchor_y + uy * extension);
+                // Build a 3-pixel-wide screen-space quad. OBS' immediate
+                // GS_LINES primitive is one pixel wide, so triangles provide
+                // predictable thickness on all graphics backends.
+                constexpr float half_width = 1.5f;
+                const float nx = -uy * half_width;
+                const float ny =  ux * half_width;
+                const float x1 = anchor_x - ux * extension;
+                const float y1 = anchor_y - uy * extension;
+                const float x2 = anchor_x + ux * extension;
+                const float y2 = anchor_y + uy * extension;
+                gs_render_start(true);
+                gs_vertex2f(x1 + nx, y1 + ny);
+                gs_vertex2f(x1 - nx, y1 - ny);
+                gs_vertex2f(x2 + nx, y2 + ny);
+                gs_vertex2f(x2 + nx, y2 + ny);
+                gs_vertex2f(x1 - nx, y1 - ny);
+                gs_vertex2f(x2 - nx, y2 - ny);
+                gs_render_stop(GS_TRIS);
             }
-            gs_render_stop(GS_LINES);
         }
     }
     gs_enable_depth_test(true);
