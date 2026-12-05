@@ -16,6 +16,8 @@
 #include <QImageReader>
 #include <QImage>
 
+#include <QCoreApplication>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -33,6 +35,22 @@
 // Plugin logging is intentionally disabled for normal OBS sessions.
 #undef blog
 namespace {
+void show_message_async(const QString &title, const QString &message, QMessageBox::Icon icon)
+{
+    // OBS may call source_update while its properties dialog is processing
+    // settings. Never enter a nested modal event loop from that callback.
+    // Queue the dialog until OBS has returned from the update operation.
+    auto *app = qobject_cast<QApplication *>(QCoreApplication::instance());
+    if (!app)
+        return;
+
+    QTimer::singleShot(0, app, [app, title, message, icon]() {
+        QMessageBox box(icon, title, message, QMessageBox::Ok, QApplication::activeWindow());
+        box.setTextFormat(Qt::PlainText);
+        box.exec();
+    });
+}
+
 void log_obj_load_failure(const char *path, const char *reason)
 {
     blog(LOG_ERROR, "[3D Model Source] Failed to load OBJ '%s': %s",
@@ -1125,8 +1143,9 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
         return false;
 
     if (data->mesh.vertices.empty() || data->render_materials.empty()) {
-        QMessageBox::warning(QApplication::activeWindow(), QStringLiteral("3D Model Source"),
-            QStringLiteral("No OBJ model is currently loaded.\n\nSelect a valid Model File (OBJ) before using Reload Model."));
+        show_message_async(QStringLiteral("3D Model Source"),
+            QStringLiteral("No OBJ model is currently loaded.\n\nSelect a valid Model File (OBJ) before using Reload Model."),
+            QMessageBox::Warning);
         return false;
     }
 
@@ -1137,8 +1156,8 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
         const QString message = QStringLiteral("The OBJ model could not be reloaded.\n\nFile: %1\n\nReason: %2")
             .arg(QString::fromStdString(data->path),
                  QString::fromStdString(data->error.empty() ? "Unknown OBJ loading error." : data->error));
-        QMessageBox::critical(QApplication::activeWindow(),
-                              QStringLiteral("3D Model Source – OBJ Load Error"), message);
+        show_message_async(QStringLiteral("3D Model Source – OBJ Load Error"), message,
+                            QMessageBox::Critical);
     }
     return false;
 }
@@ -1385,8 +1404,8 @@ void source_update(void *opaque, obs_data_t *settings)
         if (!is_supported_environment_image(requested_environment_path, validation_error)) {
             const QString message = QStringLiteral("The Environment Map was not changed.\n\nFile: %1\n\n%2")
                 .arg(QString::fromStdString(requested_environment_path), validation_error);
-            QMessageBox::warning(QApplication::activeWindow(),
-                                 QStringLiteral("3D Model Source – Invalid Environment Map"), message);
+            show_message_async(QStringLiteral("3D Model Source – Invalid Environment Map"), message,
+                                QMessageBox::Warning);
             obs_data_set_string(settings, "environment_path", data->environment_path.c_str());
         }
     }
@@ -1487,8 +1506,8 @@ void source_update(void *opaque, obs_data_t *settings)
             const QString message = QStringLiteral("The selected OBJ model could not be loaded.\n\nFile: %1\n\nReason: %2")
                 .arg(QString::fromStdString(data->path),
                      QString::fromStdString(data->error.empty() ? "Unknown OBJ loading error." : data->error));
-            QMessageBox::critical(QApplication::activeWindow(),
-                                  QStringLiteral("3D Model Source – OBJ Load Error"), message);
+            show_message_async(QStringLiteral("3D Model Source – OBJ Load Error"), message,
+                                QMessageBox::Critical);
         }
     }
 
