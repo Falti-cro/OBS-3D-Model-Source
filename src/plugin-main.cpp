@@ -1330,6 +1330,26 @@ void draw_perspective_guides(ModelSource *data)
     const float center_x = data->width * 0.5f + data->position[0] + data->camera_pan_x;
     const float center_y = data->height * 0.5f + data->position[1] + data->camera_pan_y;
 
+    auto ray_endpoint = [&](float x, float y, float dx, float dy, bool finite_vp,
+                             float vp_x, float vp_y, float &end_x, float &end_y) {
+        const float len = std::sqrt(dx * dx + dy * dy);
+        if (len < 1.0e-5f) return false;
+        dx /= len; dy /= len;
+        float distance = std::numeric_limits<float>::max();
+        if (dx > 1.0e-6f) distance = std::min(distance, (static_cast<float>(data->width) - x) / dx);
+        else if (dx < -1.0e-6f) distance = std::min(distance, -x / dx);
+        if (dy > 1.0e-6f) distance = std::min(distance, (static_cast<float>(data->height) - y) / dy);
+        else if (dy < -1.0e-6f) distance = std::min(distance, -y / dy);
+        if (finite_vp) {
+            const float vp_distance = std::sqrt((vp_x - x) * (vp_x - x) + (vp_y - y) * (vp_y - y));
+            distance = std::min(distance, std::max(0.0f, vp_distance - 2.0f));
+        }
+        if (!(distance > 0.5f) || !std::isfinite(distance)) return false;
+        end_x = x + dx * distance;
+        end_y = y + dy * distance;
+        return true;
+    };
+
     // Preserve the original screen-space line exactly; reconstruct only its
     // per-vertex camera-space depth from the corresponding axis-parallel ray.
     auto draw_depth_line = [&](float anchor_x, float anchor_y,
@@ -1402,30 +1422,24 @@ void draw_perspective_guides(ModelSource *data)
                 float ax, ay, bx, by, avx, avy, avz, bvx, bvy, bvz;
                 project(a, ax, ay, avx, avy, avz);
                 project(b, bx, by, bvx, bvy, bvz);
-                // Use the actual projected endpoints of this particular
-                // bounding-box edge. This preserves the four distinct
-                // projected corner lines instead of reconstructing their
-                // direction from a separately calculated vanishing point.
-                float dx = bx - ax;
-                float dy = by - ay;
-                const float length = std::sqrt(dx*dx + dy*dy);
-                if (length < 0.5f) continue;
-                dx /= length;
-                dy /= length;
-
-                constexpr float extension = 5000.0f;
-                const float nx = -dy;
-                const float ny = dx;
-                const float anchor_x = (ax + bx) * 0.5f;
-                const float anchor_y = (ay + by) * 0.5f;
-                const std::array<float, 3> midpoint{{(a[0] + b[0]) * 0.5f, (a[1] + b[1]) * 0.5f, (a[2] + b[2]) * 0.5f}};
-                float depth_anchor_x, depth_anchor_y, depth_view_x, depth_view_y, depth_view_z;
-                project(midpoint, depth_anchor_x, depth_anchor_y, depth_view_x, depth_view_y, depth_view_z);
                 const auto axis_view = transform_direction(axis);
-                const float x1 = anchor_x - dx * extension;
-                const float y1 = anchor_y - dy * extension;
-                const float x2 = anchor_x + dx * extension;
-                const float y2 = anchor_y + dy * extension;
+                const bool finite_vp = std::abs(axis_view[2]) > 1.0e-5f;
+                const float vp_x = finite_vp ? center_x + focal * axis_view[0] / axis_view[2] : center_x;
+                const float vp_y = finite_vp ? center_y + focal * axis_view[1] / axis_view[2] : center_y;
+                // Start at the nearer endpoint and stop at the vanishing point
+                // (or the preview boundary when the point is off-screen).
+                const bool use_a = avz <= bvz;
+                const float anchor_x = use_a ? ax : bx;
+                const float anchor_y = use_a ? ay : by;
+                const float depth_view_x = use_a ? avx : bvx;
+                const float depth_view_y = use_a ? avy : bvy;
+                const float depth_view_z = use_a ? avz : bvz;
+                float ray_dx = finite_vp ? vp_x - anchor_x : axis_view[0];
+                float ray_dy = finite_vp ? vp_y - anchor_y : axis_view[1];
+                float end_x, end_y;
+                if (!ray_endpoint(anchor_x, anchor_y, ray_dx, ray_dy, finite_vp, vp_x, vp_y, end_x, end_y))
+                    continue;
+                const float x1 = anchor_x, y1 = anchor_y, x2 = end_x, y2 = end_y;
 
                 // Nine parallel one-pixel strokes make each box-edge guide
                 // three times thicker than the existing three-pixel guides.
@@ -1451,7 +1465,6 @@ void draw_perspective_guides(ModelSource *data)
 
         while (gs_effect_loop(solid, "Solid")) {
             gs_effect_set_vec4(color_param, &magenta);
-            gs_render_start(true);
             for (const auto &edge : data->guide_edges[axis]) {
                 const std::array<float, 3> midpoint{{
                     (edge.a[0] + edge.b[0]) * 0.5f,
@@ -1461,36 +1474,19 @@ void draw_perspective_guides(ModelSource *data)
                 float anchor_x, anchor_y, view_x, view_y, view_z;
                 project(midpoint, anchor_x, anchor_y, view_x, view_y, view_z);
 
-                float dx = finite_vanishing_point
+                const float ray_dx = finite_vanishing_point
                     ? vanishing_x - anchor_x : direction[0];
-                float dy = finite_vanishing_point
+                const float ray_dy = finite_vanishing_point
                     ? vanishing_y - anchor_y : direction[1];
-                float length = std::sqrt(dx*dx + dy*dy);
-                if (length < 0.0001f) {
-                    float ax, ay, bx, by;
-                    float avx, avy, avz, bvx, bvy, bvz;
-                    project(edge.a, ax, ay, avx, avy, avz);
-                    project(edge.b, bx, by, bvx, bvy, bvz);
-                    dx = bx - ax;
-                    dy = by - ay;
-                    length = std::sqrt(dx*dx + dy*dy);
-                }
-                if (length < 0.5f) continue;
-                const float ux = dx / length;
-                const float uy = dy / length;
-                const float nx = -uy;
-                const float ny = ux;
-                constexpr float extension = 5000.0f;
-                const float x1 = anchor_x - ux * extension;
-                const float y1 = anchor_y - uy * extension;
-                const float x2 = anchor_x + ux * extension;
-                const float y2 = anchor_y + uy * extension;
-                // Three parallel one-pixel strokes produce a reliable
-                // three-pixel guide without changing OBS' primitive type.
+                float end_x, end_y;
+                if (!ray_endpoint(anchor_x, anchor_y, ray_dx, ray_dy,
+                                  finite_vanishing_point, vanishing_x, vanishing_y, end_x, end_y))
+                    continue;
+                // Three parallel one-pixel strokes, ending at the vanishing
+                // point instead of continuing beyond it.
                 draw_depth_line(anchor_x, anchor_y, view_x, view_y, view_z,
-                                direction, x1, y1, x2, y2, -1, 1);
+                                direction, anchor_x, anchor_y, end_x, end_y, -1, 1);
             }
-            gs_render_stop(GS_LINES);
         }
     }
 }
