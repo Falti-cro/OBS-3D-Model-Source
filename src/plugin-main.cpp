@@ -5,7 +5,9 @@
 #include <graphics/matrix4.h>
 #include <util/bmem.h>
 
-#include <windows.h>
+#include <QApplication>
+#include <QWidget>
+#include <QKeyEvent>
 
 #include <algorithm>
 #include <atomic>
@@ -148,9 +150,15 @@ std::vector<SettingsHistoryEntry> undo_history;
 std::vector<SettingsHistoryEntry> redo_history;
 std::mutex source_names_mutex;
 std::vector<std::string> plugin_source_names;
-HHOOK keyboard_hook = nullptr;
-DWORD keyboard_hook_thread = 0;
-HWND obs_main_window = nullptr;
+class UndoRedoEventFilter final : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+};
+
+UndoRedoEventFilter *undo_redo_event_filter = nullptr;
 
 std::string serialize_settings(obs_data_t *settings)
 {
@@ -305,97 +313,83 @@ void perform_history_step(const std::string &source_name, bool redo)
     (redo ? undo_history : redo_history).push_back(std::move(entry));
 }
 
-std::string focused_plugin_properties_source()
+std::string focused_plugin_properties_source(QWidget *focus)
 {
-    if (!obs_main_window || !keyboard_hook_thread) return {};
+    if (!focus) return {};
 
-    GUITHREADINFO info = {};
-    info.cbSize = sizeof(info);
-    if (!GetGUIThreadInfo(keyboard_hook_thread, &info)) return {};
+    QWidget *dialog = focus->window();
+    if (!dialog || std::strcmp(dialog->metaObject()->className(), "OBSBasicProperties") != 0)
+        return {};
 
-    const HWND active = info.hwndActive;
-    if (!active || active == obs_main_window || GetForegroundWindow() != active) return {};
-    if (info.hwndFocus && GetAncestor(info.hwndFocus, GA_ROOT) != active) return {};
-    if (GetAncestor(active, GA_ROOTOWNER) != obs_main_window) return {};
+    // Restrict shortcuts to the actual OBSPropertiesView subtree. The dialog's
+    // preview, buttons and other controls must retain their normal shortcuts.
+    bool in_properties_view = false;
+    for (QWidget *widget = focus; widget && widget != dialog; widget = widget->parentWidget()) {
+        if (std::strcmp(widget->metaObject()->className(), "OBSPropertiesView") == 0) {
+            in_properties_view = true;
+            break;
+        }
+    }
+    if (!in_properties_view) return {};
 
-    wchar_t title[512] = {};
-    if (GetWindowTextW(active, title, static_cast<int>(std::size(title))) <= 0) return {};
-    const std::wstring window_title(title);
-
+    const QString title = dialog->windowTitle();
     std::lock_guard<std::mutex> lock(source_names_mutex);
     for (const auto &name : plugin_source_names) {
-        if (name.empty()) continue;
-        const int chars = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, nullptr, 0);
-        if (chars <= 1) continue;
-        std::wstring wide_name(static_cast<size_t>(chars), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wide_name.data(), chars);
-        wide_name.resize(static_cast<size_t>(chars - 1));
-        if (window_title.find(wide_name) != std::wstring::npos)
+        if (!name.empty() && title.contains(QString::fromUtf8(name.c_str()), Qt::CaseSensitive))
             return name;
     }
     return {};
 }
 
-LRESULT CALLBACK plugin_keyboard_hook(int code, WPARAM remove_message, LPARAM parameter)
+bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
 {
-    if (code >= 0 && remove_message == PM_REMOVE) {
-        auto *message = reinterpret_cast<MSG *>(parameter);
-        if (message && (message->message == WM_KEYDOWN || message->message == WM_SYSKEYDOWN) &&
-            !(message->lParam & (1LL << 30)) &&
-            (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
-            !(GetAsyncKeyState(VK_MENU) & 0x8000)) {
-            const std::string source_name = focused_plugin_properties_source();
-            if (!source_name.empty()) {
-                const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                if (message->wParam == 'Z') {
-                    perform_history_step(source_name, shift);
-                    message->message = WM_NULL;
-                    message->wParam = 0;
-                    message->lParam = 0;
-                } else if (message->wParam == 'Y' && !shift) {
-                    perform_history_step(source_name, true);
-                    message->message = WM_NULL;
-                    message->wParam = 0;
-                    message->lParam = 0;
-                }
-            }
-        }
-    }
-    return CallNextHookEx(keyboard_hook, code, remove_message, parameter);
+    if (event->type() != QEvent::KeyPress)
+        return QObject::eventFilter(watched, event);
+
+    auto *key_event = static_cast<QKeyEvent *>(event);
+    if (key_event->isAutoRepeat())
+        return QObject::eventFilter(watched, event);
+
+    const Qt::KeyboardModifiers modifiers = key_event->modifiers();
+    if (!(modifiers & Qt::ControlModifier) ||
+        (modifiers & (Qt::AltModifier | Qt::MetaModifier)))
+        return QObject::eventFilter(watched, event);
+
+    const bool shift = (modifiers & Qt::ShiftModifier) != 0;
+    const int key = key_event->key();
+    const bool undo = key == Qt::Key_Z && !shift;
+    const bool redo = (key == Qt::Key_Z && shift) || (key == Qt::Key_Y && !shift);
+    if (!undo && !redo)
+        return QObject::eventFilter(watched, event);
+
+    QWidget *focus = QApplication::focusWidget();
+    const std::string source_name = focused_plugin_properties_source(focus);
+    if (source_name.empty())
+        return QObject::eventFilter(watched, event);
+
+    perform_history_step(source_name, redo);
+    return true; // Consume only Ctrl+Z / Ctrl+Y while our properties view has focus.
 }
 
-void install_plugin_keyboard_hook()
+void install_plugin_undo_redo_filter()
 {
-    if (keyboard_hook) return;
-
-    obs_main_window = static_cast<HWND>(obs_frontend_get_main_window_handle());
-    if (!obs_main_window) {
-        blog(LOG_WARNING, "[3D Model Source] OBS main window is unavailable; Undo/Redo hook not installed yet.");
+    if (undo_redo_event_filter || !QApplication::instance())
         return;
-    }
 
-    DWORD process_id = 0;
-    keyboard_hook_thread = GetWindowThreadProcessId(obs_main_window, &process_id);
-    if (!keyboard_hook_thread || process_id != GetCurrentProcessId()) {
-        keyboard_hook_thread = 0;
-        obs_main_window = nullptr;
-        blog(LOG_WARNING, "[3D Model Source] Could not identify the OBS UI thread for Undo/Redo.");
+    undo_redo_event_filter = new UndoRedoEventFilter(QApplication::instance());
+    QApplication::instance()->installEventFilter(undo_redo_event_filter);
+    blog(LOG_INFO, "[3D Model Source] Qt Undo/Redo event filter installed.");
+}
+
+void remove_plugin_undo_redo_filter()
+{
+    if (!undo_redo_event_filter)
         return;
-    }
 
-    // Hook the actual OBS UI thread's message queue. This avoids the previous
-    // process-wide low-level hook and leaves every other window untouched.
-    keyboard_hook = SetWindowsHookExW(WH_GETMESSAGE, plugin_keyboard_hook, nullptr,
-                                      keyboard_hook_thread);
-    if (!keyboard_hook) {
-        blog(LOG_WARNING, "[3D Model Source] Could not install focus-scoped Undo/Redo message hook (error=%lu).",
-             GetLastError());
-        keyboard_hook_thread = 0;
-        obs_main_window = nullptr;
-    } else {
-        blog(LOG_INFO, "[3D Model Source] Focus-scoped Undo/Redo hook installed on OBS UI thread %lu.",
-             keyboard_hook_thread);
-    }
+    if (QApplication::instance())
+        QApplication::instance()->removeEventFilter(undo_redo_event_filter);
+    delete undo_redo_event_filter;
+    undo_redo_event_filter = nullptr;
 }
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
@@ -1185,7 +1179,6 @@ void source_render(void *opaque, gs_effect_t *)
 }
 obs_properties_t *source_properties(void *)
 {
-    install_plugin_keyboard_hook();
     obs_properties_t *props = obs_properties_create();
 
     // File paths use short labels; OBS places each path editor beside its label.
@@ -1296,6 +1289,7 @@ void source_defaults(obs_data_t *settings)
 bool obs_module_load(void)
 {
     blog(LOG_INFO, "[3D Model Source] Plugin build version: %s", PLUGIN_BUILD_VERSION);
+    install_plugin_undo_redo_filter();
     static obs_source_info info = {};
     info.id = "obs_3d_model_source";
     info.type = OBS_SOURCE_TYPE_INPUT;
@@ -1316,10 +1310,5 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
-    if (keyboard_hook) {
-        UnhookWindowsHookEx(keyboard_hook);
-        keyboard_hook = nullptr;
-    }
-    keyboard_hook_thread = 0;
-    obs_main_window = nullptr;
+    remove_plugin_undo_redo_filter();
 }
