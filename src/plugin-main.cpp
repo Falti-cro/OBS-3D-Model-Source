@@ -836,7 +836,7 @@ void reload_model_gpu(ModelSource *data)
     load_model(data);
 }
 
-bool reload_obj_clicked(void *priv, obs_properties_t *, obs_property_t *)
+bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
 {
     auto *data = static_cast<ModelSource *>(priv);
     if (!data)
