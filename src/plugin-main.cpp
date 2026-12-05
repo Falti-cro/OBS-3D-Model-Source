@@ -424,24 +424,14 @@ void perform_history_step(const std::string &source_name, bool redo)
     (redo ? undo_history : redo_history).push_back(std::move(entry));
 }
 
-std::string focused_plugin_properties_source(QWidget *focus)
+std::string plugin_properties_source_for_window(QWidget *widget)
 {
-    if (!focus) return {};
-
-    QWidget *dialog = focus->window();
-    if (!dialog || std::strcmp(dialog->metaObject()->className(), "OBSBasicProperties") != 0)
+    if (!widget)
         return {};
 
-    // Restrict shortcuts to the actual OBSPropertiesView subtree. The dialog's
-    // preview, buttons and other controls must retain their normal shortcuts.
-    bool in_properties_view = false;
-    for (QWidget *widget = focus; widget && widget != dialog; widget = widget->parentWidget()) {
-        if (std::strcmp(widget->metaObject()->className(), "OBSPropertiesView") == 0) {
-            in_properties_view = true;
-            break;
-        }
-    }
-    if (!in_properties_view) return {};
+    QWidget *dialog = widget->window();
+    if (!dialog || std::strcmp(dialog->metaObject()->className(), "OBSBasicProperties") != 0)
+        return {};
 
     const QString title = dialog->windowTitle();
     std::lock_guard<std::mutex> lock(source_names_mutex);
@@ -461,13 +451,38 @@ std::string focused_plugin_properties_source(QWidget *focus)
     return {};
 }
 
+std::string active_plugin_properties_source(QWidget *focus)
+{
+    // RefreshProperties() destroys the focused control. After that, focus may
+    // temporarily be on OBSBasicProperties itself rather than inside the
+    // OBSPropertiesView subtree. Route shortcuts by the active properties
+    // dialog, not by the lifetime of an individual child widget.
+    QWidget *active_window = QApplication::activeWindow();
+    if (active_window &&
+        std::strcmp(active_window->metaObject()->className(), "OBSBasicProperties") == 0)
+        return plugin_properties_source_for_window(active_window);
+
+    return plugin_properties_source_for_window(focus);
+}
+
+bool is_obs_properties_slider(QObject *object)
+{
+    if (!object)
+        return false;
+
+    // OBS 28 uses QSlider for integer sliders and its private DoubleSlider
+    // widget for floating-point sliders.
+    return qobject_cast<QSlider *>(object) != nullptr ||
+           std::strcmp(object->metaObject()->className(), "DoubleSlider") == 0;
+}
+
 bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
 {
     if (event->type() == QEvent::MouseButtonPress ||
         event->type() == QEvent::MouseButtonRelease) {
-        if (qobject_cast<QSlider *>(watched)) {
+        if (is_obs_properties_slider(watched)) {
             QWidget *slider = qobject_cast<QWidget *>(watched);
-            const std::string source_name = focused_plugin_properties_source(slider);
+            const std::string source_name = plugin_properties_source_for_window(slider);
             if (!source_name.empty()) {
                 if (event->type() == QEvent::MouseButtonPress)
                     begin_slider_edit(source_name);
@@ -499,24 +514,15 @@ bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
 
     QWidget *focus = QApplication::focusWidget();
     QWidget *window = focus ? focus->window() : nullptr;
-    bool in_properties_view = false;
-    std::string focus_chain;
-    for (QWidget *widget = focus; widget; widget = widget->parentWidget()) {
-        if (!focus_chain.empty()) focus_chain += " <- ";
-        focus_chain += widget->metaObject()->className();
-        if (std::strcmp(widget->metaObject()->className(), "OBSPropertiesView") == 0)
-            in_properties_view = true;
-        if (widget == window) break;
-    }
-    const std::string source_name = focused_plugin_properties_source(focus);
+    const std::string source_name = active_plugin_properties_source(focus);
     blog(LOG_INFO,
-         "[3D Model Source][UNDO-DIAG] %s key: watched='%s', focus='%s', window='%s', title='%s', properties_view=%s, source='%s'.",
+         "[3D Model Source][UNDO-DIAG] %s key: watched='%s', focus='%s', window='%s', title='%s', plugin_properties_dialog=%s, source='%s'.",
          redo ? "Redo" : "Undo",
          watched ? watched->metaObject()->className() : "(null)",
          focus ? focus->metaObject()->className() : "(null)",
          window ? window->metaObject()->className() : "(null)",
          window ? window->windowTitle().toUtf8().constData() : "(null)",
-         in_properties_view ? "YES" : "NO",
+         source_name.empty() ? "NO" : "YES",
          source_name.empty() ? "(not matched)" : source_name.c_str());
 
     if (source_name.empty())
