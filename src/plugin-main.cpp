@@ -1168,7 +1168,7 @@ void build_guide_edges(ModelSource *data)
     const float ez = bounds_max[2] - bounds_min[2];
     const float model_diagonal = std::sqrt(ex*ex + ey*ey + ez*ez);
     const float separation = std::max(model_diagonal * 0.08f, 0.01f);
-    constexpr float alignment_tolerance = 0.01f;
+    constexpr float alignment_tolerance = 0.035f;
     constexpr float minimum_length = 0.025f;
 
     std::vector<EdgeInfo> candidates[3];
@@ -1332,6 +1332,7 @@ void draw_perspective_guides(ModelSource *data)
             ? center_y + focal * direction[1] / direction[2] : center_y;
 
         while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(true);
             for (const auto &edge : data->guide_edges[axis]) {
                 const std::array<float, 3> midpoint{{
                     (edge.a[0] + edge.b[0]) * 0.5f,
@@ -1357,26 +1358,23 @@ void draw_perspective_guides(ModelSource *data)
                 if (length < 0.5f) continue;
                 const float ux = dx / length;
                 const float uy = dy / length;
+                const float nx = -uy;
+                const float ny = ux;
                 constexpr float extension = 5000.0f;
-                // Build a 3-pixel-wide screen-space quad. OBS' immediate
-                // GS_LINES primitive is one pixel wide, so triangles provide
-                // predictable thickness on all graphics backends.
-                constexpr float half_width = 1.5f;
-                const float nx = -uy * half_width;
-                const float ny =  ux * half_width;
                 const float x1 = anchor_x - ux * extension;
                 const float y1 = anchor_y - uy * extension;
                 const float x2 = anchor_x + ux * extension;
                 const float y2 = anchor_y + uy * extension;
-                gs_render_start(true);
-                gs_vertex2f(x1 + nx, y1 + ny);
-                gs_vertex2f(x1 - nx, y1 - ny);
-                gs_vertex2f(x2 + nx, y2 + ny);
-                gs_vertex2f(x2 + nx, y2 + ny);
-                gs_vertex2f(x1 - nx, y1 - ny);
-                gs_vertex2f(x2 - nx, y2 - ny);
-                gs_render_stop(GS_TRIS);
+                // Three parallel one-pixel strokes produce a reliable
+                // three-pixel guide without changing OBS' primitive type.
+                for (int offset = -1; offset <= 1; ++offset) {
+                    const float ox = nx * static_cast<float>(offset);
+                    const float oy = ny * static_cast<float>(offset);
+                    gs_vertex2f(x1 + ox, y1 + oy);
+                    gs_vertex2f(x2 + ox, y2 + oy);
+                }
             }
+            gs_render_stop(GS_LINES);
         }
     }
     gs_enable_depth_test(true);
