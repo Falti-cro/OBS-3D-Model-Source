@@ -1100,7 +1100,7 @@ obs_properties_t *source_properties(void *)
     obs_properties_add_path(props, "environment_path", "Env Map", OBS_PATH_FILE,
                             "Image files (*.png *.jpg *.jpeg *.bmp);;All files (*.*)", nullptr);
 
-    // Object controls are split into subgroups to create clear visual spacing.
+    // Transform controls are four peer sections; existing setting keys stay unchanged.
     const char *axes[] = {"X", "Y", "Z"};
     const char *rot[] = {"rotation_x", "rotation_y", "rotation_z"};
     const char *scale[] = {"scale_x", "scale_y", "scale_z"};
@@ -1108,18 +1108,20 @@ obs_properties_t *source_properties(void *)
     const char *autorotate_enabled[] = {"autorotate_x", "autorotate_y", "autorotate_z"};
     const char *autorotate_speed[] = {"autorotate_speed_x", "autorotate_speed_y", "autorotate_speed_z"};
 
-    // Keep the transform controls as three peer sections in the source properties.
     obs_properties_t *rotation_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
-        const std::string rotation_label = std::string("Rotation ") + axes[i];
-        obs_properties_add_float_slider(rotation_group, rot[i], rotation_label.c_str(), 0.0, 359.0, 1.0);
-
-        const std::string auto_label = std::string("Autorotate ") + axes[i];
-        obs_properties_add_bool(rotation_group, autorotate_enabled[i], auto_label.c_str());
-
-        obs_properties_add_float(rotation_group, autorotate_speed[i], "RPM", -60.0, 60.0, 0.1);
+        const std::string label = std::string("Rotation ") + axes[i];
+        obs_properties_add_float_slider(rotation_group, rot[i], label.c_str(), 0.0, 359.0, 1.0);
     }
     obs_properties_add_group(props, "rotation_group", "Rotation", OBS_GROUP_NORMAL, rotation_group);
+
+    obs_properties_t *autorotate_group = obs_properties_create();
+    for (int i = 0; i < 3; ++i) {
+        const std::string label = std::string("Autorotate ") + axes[i];
+        obs_properties_add_bool(autorotate_group, autorotate_enabled[i], label.c_str());
+        obs_properties_add_float(autorotate_group, autorotate_speed[i], "RPM", -60.0, 60.0, 0.1);
+    }
+    obs_properties_add_group(props, "autorotate_group", "Auto-Rotate", OBS_GROUP_NORMAL, autorotate_group);
 
     obs_properties_t *scale_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
