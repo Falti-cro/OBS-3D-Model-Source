@@ -29,6 +29,7 @@
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
+#include <set>
 
 #include "obj-loader.hpp"
 
@@ -131,6 +132,9 @@ struct ModelSource {
         uint32_t vertex_count = 0;
     };
     std::vector<RenderMaterial> render_materials;
+    struct GuideEdge { std::array<float, 3> a{}, b{}; };
+    std::vector<GuideEdge> guide_edges[3];
+    bool guide_axis_enabled[3] = {false, false, false};
     gs_texture_t *fallback_texture = nullptr;
     gs_texture_t *environment_texture = nullptr;
     float environment_intensity = 1.0f;
@@ -1088,6 +1092,144 @@ void load_environment_map(ModelSource *data)
          gs_texture_get_width(data->environment_texture), gs_texture_get_height(data->environment_texture));
 }
 
+
+void build_guide_edges(ModelSource *data)
+{
+    if (!data) return;
+    for (auto &edges : data->guide_edges) edges.clear();
+
+    // The OBJ loader expands faces into triangles. Recover unique, near-axis-
+    // aligned triangle edges from those positions; normals/UV seams therefore
+    // do not create duplicate guide lines.
+    std::set<std::array<int, 6>> seen[3];
+    constexpr float alignment_tolerance = 0.035f;
+    constexpr float minimum_length = 0.025f;
+    for (size_t i = 0; i + 2 < data->mesh.vertices.size(); i += 3) {
+        const auto &v0 = data->mesh.vertices[i].position;
+        const auto &v1 = data->mesh.vertices[i + 1].position;
+        const auto &v2 = data->mesh.vertices[i + 2].position;
+        const std::array<std::pair<const std::array<float, 3> *, const std::array<float, 3> *>, 3> tri_edges{{
+            {&v0, &v1}, {&v1, &v2}, {&v2, &v0}
+        }};
+        for (const auto &edge : tri_edges) {
+            const auto &a = *edge.first;
+            const auto &b = *edge.second;
+            float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+            const float length = std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
+            if (length < minimum_length) continue;
+            int axis = 0;
+            if (std::abs(d[1]) > std::abs(d[axis])) axis = 1;
+            if (std::abs(d[2]) > std::abs(d[axis])) axis = 2;
+            if (std::abs(d[(axis + 1) % 3]) > length * alignment_tolerance ||
+                std::abs(d[(axis + 2) % 3]) > length * alignment_tolerance)
+                continue;
+
+            std::array<int, 3> qa{}, qb{};
+            for (int k = 0; k < 3; ++k) {
+                qa[k] = static_cast<int>(std::lround(a[k] * 10000.0f));
+                qb[k] = static_cast<int>(std::lround(b[k] * 10000.0f));
+            }
+            if (qb < qa) std::swap(qa, qb);
+            const std::array<int, 6> key{{qa[0], qa[1], qa[2], qb[0], qb[1], qb[2]}};
+            if (!seen[axis].insert(key).second) continue;
+            data->guide_edges[axis].push_back({a, b});
+        }
+    }
+}
+
+void draw_perspective_guides(ModelSource *data)
+{
+    if (!data) return;
+    bool any_axis = false;
+    for (bool enabled : data->guide_axis_enabled) any_axis = any_axis || enabled;
+    if (!any_axis) return;
+
+    gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+    if (!solid) return;
+    gs_eparam_t *color_param = gs_effect_get_param_by_name(solid, "color");
+    if (!color_param) return;
+    vec4 magenta;
+    vec4_set(&magenta, 1.0f, 0.0f, 1.0f, 1.0f);
+    gs_effect_set_vec4(color_param, &magenta);
+
+    const float radians = 0.01745329251994329577f;
+    const float sx = std::sin(data->rotation[0] * radians);
+    const float cx = std::cos(data->rotation[0] * radians);
+    const float sy = std::sin(data->rotation[1] * radians);
+    const float cy = std::cos(data->rotation[1] * radians);
+    const float sz = std::sin(data->rotation[2] * radians);
+    const float cz = std::cos(data->rotation[2] * radians);
+    const float cox = std::sin(data->camera_orbit_x * radians);
+    const float coxc = std::cos(data->camera_orbit_x * radians);
+    const float coy = std::sin(data->camera_orbit_y * radians);
+    const float coyc = std::cos(data->camera_orbit_y * radians);
+    const float st = std::sin(data->camera_tilt * radians);
+    const float ct = std::cos(data->camera_tilt * radians);
+    const float focal = (static_cast<float>(data->height) * 0.5f) /
+        std::max(std::tan(data->camera_fov * 0.00872664625997f), 0.0001f);
+
+    auto project = [&](const std::array<float, 3> &v, float &x, float &y) {
+        float px = v[0] * 180.0f * data->scale[0];
+        float py = v[1] * 180.0f * data->scale[1];
+        float pz = v[2] * 180.0f * data->scale[2];
+
+        float qy = py * cx - pz * sx;
+        float qz = py * sx + pz * cx;
+        py = qy; pz = qz;
+        float qx = px * cy + pz * sy;
+        qz = -px * sy + pz * cy;
+        px = qx; pz = qz;
+        qx = px * cz - py * sz;
+        qy = px * sz + py * cz;
+        px = qx; py = qy;
+
+        qy = py * coxc - pz * cox;
+        qz = py * cox + pz * coxc;
+        py = qy; pz = qz;
+        qx = px * coyc + pz * coy;
+        qz = -px * coy + pz * coyc;
+        px = qx; pz = qz;
+        qy = py * ct - pz * st;
+        qz = py * st + pz * ct;
+        py = qy - data->camera_height;
+        pz = qz;
+
+        px *= data->camera_zoom;
+        py *= data->camera_zoom;
+        pz = pz * data->camera_zoom + data->position[2];
+        const float depth = std::max(focal + pz, focal * 0.1f);
+        const float perspective = focal / depth;
+        x = data->width * 0.5f + data->position[0] + data->camera_pan_x + px * perspective;
+        y = data->height * 0.5f + data->position[1] + data->camera_pan_y + py * perspective;
+    };
+
+    // Draw as screen-space lines so they remain visible over the model and
+    // extend beyond its silhouette to expose the projected vanishing direction.
+    gs_enable_depth_test(false);
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!data->guide_axis_enabled[axis] || data->guide_edges[axis].empty()) continue;
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(GS_LINES, GS_RH_NONE);
+            for (const auto &edge : data->guide_edges[axis]) {
+                float ax, ay, bx, by;
+                project(edge.a, ax, ay);
+                project(edge.b, bx, by);
+                const float dx = bx - ax;
+                const float dy = by - ay;
+                const float length = std::sqrt(dx*dx + dy*dy);
+                if (length < 0.5f) continue;
+                const float ux = dx / length;
+                const float uy = dy / length;
+                constexpr float extension = 5000.0f;
+                gs_vertex2f(ax - ux * extension, ay - uy * extension);
+                gs_vertex2f(bx + ux * extension, by + uy * extension);
+            }
+            gs_render_stop();
+        }
+    }
+    gs_enable_depth_test(true);
+}
+
 bool load_model(ModelSource *data)
 {
     data->mesh = {};
@@ -1107,6 +1249,7 @@ bool load_model(ModelSource *data)
 
     blog(LOG_INFO, "[3D Model Source] OBJ parsed successfully: %zu triangle vertices.",
          data->mesh.vertices.size());
+    build_guide_edges(data);
     if (!upload_mesh(data)) {
         data->error = "The OBJ was parsed, but its GPU buffers or material textures could not be created.";
         log_obj_load_failure(data->path.c_str(), data->error.c_str());
@@ -1197,6 +1340,9 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
     data->force_lighting = obs_data_get_bool(settings, "force_lighting");
+    data->guide_axis_enabled[0] = obs_data_get_bool(settings, "guide_axis_x");
+    data->guide_axis_enabled[1] = obs_data_get_bool(settings, "guide_axis_y");
+    data->guide_axis_enabled[2] = obs_data_get_bool(settings, "guide_axis_z");
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -1390,6 +1536,9 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "ambient_intensity", 0.4);
         obs_data_set_double(settings, "specular_intensity", 1.0);
         obs_data_set_bool(settings, "force_lighting", false);
+        obs_data_set_bool(settings, "guide_axis_x", false);
+        obs_data_set_bool(settings, "guide_axis_y", false);
+        obs_data_set_bool(settings, "guide_axis_z", false);
         obs_data_set_string(settings, "environment_path", "");
         obs_data_set_double(settings, "environment_intensity", 1.0);
     }
@@ -1443,6 +1592,9 @@ void source_update(void *opaque, obs_data_t *settings)
     data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
+    data->guide_axis_enabled[0] = obs_data_get_bool(settings, "guide_axis_x");
+    data->guide_axis_enabled[1] = obs_data_get_bool(settings, "guide_axis_y");
+    data->guide_axis_enabled[2] = obs_data_get_bool(settings, "guide_axis_z");
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -1666,6 +1818,7 @@ void source_render(void *opaque, gs_effect_t *)
             model_pass = true;
         }
     }
+    draw_perspective_guides(data);
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
@@ -1862,6 +2015,12 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
     obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
     obs_properties_add_group(props, "camera_section", "Camera", OBS_GROUP_NORMAL, camera);
+
+    obs_properties_t *guides = obs_properties_create();
+    obs_properties_add_bool(guides, "guide_axis_x", "X-axis guides");
+    obs_properties_add_bool(guides, "guide_axis_y", "Y-axis guides");
+    obs_properties_add_bool(guides, "guide_axis_z", "Z-axis guides");
+    obs_properties_add_group(props, "perspective_guides", "Perspective Guides", OBS_GROUP_NORMAL, guides);
     return props;
 }
 
@@ -1900,6 +2059,9 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "ambient_intensity", 0.4);
     obs_data_set_default_double(settings, "specular_intensity", 1.0);
     obs_data_set_default_bool(settings, "force_lighting", false);
+    obs_data_set_default_bool(settings, "guide_axis_x", false);
+    obs_data_set_default_bool(settings, "guide_axis_y", false);
+    obs_data_set_default_bool(settings, "guide_axis_z", false);
     obs_data_set_default_string(settings, "environment_path", "");
     obs_data_set_default_double(settings, "environment_intensity", 1.0);
 }
