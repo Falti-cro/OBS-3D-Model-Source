@@ -458,8 +458,7 @@ std::string active_plugin_properties_source(QWidget *focus)
     // OBSPropertiesView subtree. Route shortcuts by the active properties
     // dialog, not by the lifetime of an individual child widget.
     QWidget *active_window = QApplication::activeWindow();
-    if (active_window &&
-        std::strcmp(active_window->metaObject()->className(), "OBSBasicProperties") == 0)
+    if (active_window)
         return plugin_properties_source_for_window(active_window);
 
     return plugin_properties_source_for_window(focus);
