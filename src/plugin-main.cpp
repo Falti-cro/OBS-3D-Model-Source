@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QWidget>
 #include <QKeyEvent>
+#include <QSlider>
 
 #include <algorithm>
 #include <atomic>
@@ -17,6 +18,8 @@
 #include <utility>
 #include <mutex>
 #include <vector>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "obj-loader.hpp"
 
@@ -135,11 +138,8 @@ struct ModelSource {
     obs_data_t *undo_snapshot = nullptr;
 };
 
-thread_local bool applying_undo_redo = false;
-
 struct SettingsHistoryEntry {
     std::string source_name;
-    std::string key;
     std::string before_json;
     std::string after_json;
 };
@@ -147,6 +147,17 @@ struct SettingsHistoryEntry {
 std::mutex history_mutex;
 std::vector<SettingsHistoryEntry> undo_history;
 std::vector<SettingsHistoryEntry> redo_history;
+
+// Slider edits are held open from mouse-down to mouse-up. The history receives
+// exactly one full-state transition when the drag finishes.
+std::mutex interaction_mutex;
+std::unordered_map<std::string, std::string> active_slider_edits;
+
+// A restore marker survives until source_update consumes it. This deliberately
+// does not rely on a thread-local flag around obs_source_update(), because OBS
+// may deliver the plugin update callback after that call has returned.
+std::mutex restore_mutex;
+std::unordered_set<std::string> pending_restore_sources;
 std::mutex source_names_mutex;
 std::vector<std::string> plugin_source_names;
 class UndoRedoEventFilter final : public QObject {
@@ -181,16 +192,26 @@ void unregister_plugin_source(const char *name)
         plugin_source_names.erase(std::remove(plugin_source_names.begin(), plugin_source_names.end(), name),
                                   plugin_source_names.end());
     }
-    std::lock_guard<std::mutex> lock(history_mutex);
-    auto remove_source_entries = [name](std::vector<SettingsHistoryEntry> &history) {
+    {
+        std::lock_guard<std::mutex> lock(history_mutex);
+        auto remove_source_entries = [name](std::vector<SettingsHistoryEntry> &history) {
         history.erase(std::remove_if(history.begin(), history.end(),
                                      [name](const SettingsHistoryEntry &entry) {
                                          return entry.source_name == name;
                                      }),
                       history.end());
     };
-    remove_source_entries(undo_history);
-    remove_source_entries(redo_history);
+        remove_source_entries(undo_history);
+        remove_source_entries(redo_history);
+    }
+    {
+        std::lock_guard<std::mutex> lock(interaction_mutex);
+        active_slider_edits.erase(name);
+    }
+    {
+        std::lock_guard<std::mutex> lock(restore_mutex);
+        pending_restore_sources.erase(name);
+    }
 }
 
 void source_renamed(void *opaque, calldata_t *params)
@@ -215,62 +236,128 @@ void source_renamed(void *opaque, calldata_t *params)
         for (auto &entry : redo_history)
             if (entry.source_name == old_name) entry.source_name = updated_name;
     }
-    data->source_name = updated_name;
-}
-
-std::string changed_setting_key(obs_data_t *before, obs_data_t *after)
-{
-    const char *keys[] = {
-        "position_x","position_y","position_z","rotation_x","rotation_y","rotation_z",
-        "scale_x","scale_y","scale_z","autorotate_speed_x","autorotate_speed_y","autorotate_speed_z",
-        "camera_orbit_x","camera_orbit_y","camera_zoom","camera_height","camera_tilt","camera_fov",
-        "camera_pan_x","camera_pan_y","light_x","light_y","light_z","light_intensity",
-        "ambient_intensity","specular_intensity","environment_intensity"
-    };
-    for (const char *key : keys)
-        if (obs_data_get_double(before, key) != obs_data_get_double(after, key)) return key;
-    const char *bool_keys[] = {"autorotate_x","autorotate_y","autorotate_z"};
-    for (const char *key : bool_keys)
-        if (obs_data_get_bool(before, key) != obs_data_get_bool(after, key)) return key;
-    const char *string_keys[] = {"obj_path","environment_path"};
-    for (const char *key : string_keys) {
-        const char *a = obs_data_get_string(before, key);
-        const char *b = obs_data_get_string(after, key);
-        if (std::strcmp(a ? a : "", b ? b : "") != 0) return key;
+    {
+        std::lock_guard<std::mutex> lock(interaction_mutex);
+        auto it = active_slider_edits.find(old_name);
+        if (it != active_slider_edits.end()) {
+            active_slider_edits[updated_name] = std::move(it->second);
+            active_slider_edits.erase(it);
+        }
     }
-    return "settings";
+    {
+        std::lock_guard<std::mutex> lock(restore_mutex);
+        if (pending_restore_sources.erase(old_name))
+            pending_restore_sources.insert(updated_name);
+    }
+    data->source_name = updated_name;
 }
 
 void record_settings_change(ModelSource *data, obs_data_t *before, obs_data_t *after)
 {
-    if (!data || !data->source || !before || !after || applying_undo_redo) return;
-    if (data->source_name.empty()) return;
+    if (!data || !data->source || !before || !after || data->source_name.empty())
+        return;
 
     SettingsHistoryEntry entry;
     entry.source_name = data->source_name;
-    entry.key = changed_setting_key(before, after);
     entry.before_json = serialize_settings(before);
     entry.after_json = serialize_settings(after);
-    if (entry.before_json == entry.after_json) return;
+    if (entry.before_json == entry.after_json)
+        return;
 
-    const std::string changed_key = entry.key;
+    const std::string name = data->source_name;
     std::lock_guard<std::mutex> lock(history_mutex);
-    // Every OBS property update is a separate undo step. In particular, do
-    // not merge rapid slider updates: each emitted value must be undoable.
     undo_history.push_back(std::move(entry));
-    if (undo_history.size() > 1000) undo_history.erase(undo_history.begin());
+    if (undo_history.size() > 1000)
+        undo_history.erase(undo_history.begin());
 
     // A new edit invalidates only this source's redo branch.
-    const std::string &name = data->source_name;
     redo_history.erase(std::remove_if(redo_history.begin(), redo_history.end(),
                                       [&name](const SettingsHistoryEntry &item) {
                                           return item.source_name == name;
                                       }),
                        redo_history.end());
-    blog(LOG_INFO, "[3D Model Source][UNDO-DIAG] Recorded change: source='%s', key='%s', undo_entries=%zu.",
-         name.c_str(), changed_key.c_str(),
+    blog(LOG_INFO, "[3D Model Source][UNDO] Stored full settings snapshot: source='%s', undo_entries=%zu.",
+         name.c_str(),
          static_cast<size_t>(std::count_if(undo_history.begin(), undo_history.end(),
              [&name](const SettingsHistoryEntry &item) { return item.source_name == name; })));
+}
+
+bool slider_edit_active(const std::string &source_name)
+{
+    std::lock_guard<std::mutex> lock(interaction_mutex);
+    return active_slider_edits.find(source_name) != active_slider_edits.end();
+}
+
+void begin_slider_edit(const std::string &source_name)
+{
+    if (source_name.empty())
+        return;
+    obs_source_t *source = obs_get_source_by_name(source_name.c_str());
+    if (!source)
+        return;
+    obs_data_t *settings = obs_source_get_settings(source);
+    const std::string before = serialize_settings(settings);
+    if (settings)
+        obs_data_release(settings);
+    obs_source_release(source);
+
+    std::lock_guard<std::mutex> lock(interaction_mutex);
+    active_slider_edits.emplace(source_name, before);
+}
+
+void finish_slider_edit(const std::string &source_name)
+{
+    if (source_name.empty())
+        return;
+    std::string before;
+    {
+        std::lock_guard<std::mutex> lock(interaction_mutex);
+        auto it = active_slider_edits.find(source_name);
+        if (it == active_slider_edits.end())
+            return;
+        before = std::move(it->second);
+        active_slider_edits.erase(it);
+    }
+
+    obs_source_t *source = obs_get_source_by_name(source_name.c_str());
+    if (!source)
+        return;
+    obs_data_t *settings = obs_source_get_settings(source);
+    const std::string after = serialize_settings(settings);
+    if (settings)
+        obs_data_release(settings);
+    obs_source_release(source);
+
+    if (before == after)
+        return;
+
+    SettingsHistoryEntry entry;
+    entry.source_name = source_name;
+    entry.before_json = std::move(before);
+    entry.after_json = after;
+    std::lock_guard<std::mutex> lock(history_mutex);
+    undo_history.push_back(std::move(entry));
+    if (undo_history.size() > 1000)
+        undo_history.erase(undo_history.begin());
+    redo_history.erase(std::remove_if(redo_history.begin(), redo_history.end(),
+                                      [&source_name](const SettingsHistoryEntry &item) {
+                                          return item.source_name == source_name;
+                                      }),
+                       redo_history.end());
+    blog(LOG_INFO, "[3D Model Source][UNDO] Slider released; stored one full settings snapshot: source='%s'.",
+         source_name.c_str());
+}
+
+void mark_pending_restore(const std::string &source_name)
+{
+    std::lock_guard<std::mutex> lock(restore_mutex);
+    pending_restore_sources.insert(source_name);
+}
+
+bool consume_pending_restore(const std::string &source_name)
+{
+    std::lock_guard<std::mutex> lock(restore_mutex);
+    return pending_restore_sources.erase(source_name) != 0;
 }
 
 bool apply_history_entry(const SettingsHistoryEntry &entry, bool use_after)
@@ -283,9 +370,8 @@ bool apply_history_entry(const SettingsHistoryEntry &entry, bool use_after)
         obs_source_release(source);
         return false;
     }
-    applying_undo_redo = true;
+    mark_pending_restore(entry.source_name);
     obs_source_update(source, settings);
-    applying_undo_redo = false;
     obs_data_release(settings);
     obs_source_release(source);
     return true;
@@ -356,6 +442,21 @@ std::string focused_plugin_properties_source(QWidget *focus)
 
 bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonPress ||
+        event->type() == QEvent::MouseButtonRelease) {
+        if (qobject_cast<QSlider *>(watched)) {
+            QWidget *slider = qobject_cast<QWidget *>(watched);
+            const std::string source_name = focused_plugin_properties_source(slider);
+            if (!source_name.empty()) {
+                if (event->type() == QEvent::MouseButtonPress)
+                    begin_slider_edit(source_name);
+                else
+                    finish_slider_edit(source_name);
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
     if (event->type() != QEvent::KeyPress)
         return QObject::eventFilter(watched, event);
 
@@ -854,7 +955,9 @@ void source_update(void *opaque, obs_data_t *settings)
     // Snapshot after OBS' Defaults handling has preserved the loaded OBJ path.
     obs_data_t *new_snapshot = obs_data_create();
     obs_data_apply(new_snapshot, settings);
-    if (data->undo_snapshot && !applying_undo_redo)
+    const bool restoring_snapshot = consume_pending_restore(data->source_name);
+    if (data->undo_snapshot && !restoring_snapshot &&
+        !slider_edit_active(data->source_name))
         record_settings_change(data, data->undo_snapshot, new_snapshot);
 
     const bool path_changed = new_path != data->path;
