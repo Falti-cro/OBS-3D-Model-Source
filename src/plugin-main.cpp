@@ -1209,7 +1209,7 @@ void draw_perspective_guides(ModelSource *data)
     for (int axis = 0; axis < 3; ++axis) {
         if (!data->guide_axis_enabled[axis] || data->guide_edges[axis].empty()) continue;
         while (gs_effect_loop(solid, "Solid")) {
-            gs_render_start(GS_LINES, GS_RH_NONE);
+            gs_render_start(true);
             for (const auto &edge : data->guide_edges[axis]) {
                 float ax, ay, bx, by;
                 project(edge.a, ax, ay);
@@ -1224,7 +1224,7 @@ void draw_perspective_guides(ModelSource *data)
                 gs_vertex2f(ax - ux * extension, ay - uy * extension);
                 gs_vertex2f(bx + ux * extension, by + uy * extension);
             }
-            gs_render_stop();
+            gs_render_stop(GS_LINES);
         }
     }
     gs_enable_depth_test(true);
