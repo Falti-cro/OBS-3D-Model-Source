@@ -136,7 +136,6 @@ struct ModelSource {
     struct GuideEdge { std::array<float, 3> a{}, b{}; };
     std::vector<GuideEdge> guide_edges[3];
     bool guide_axis_enabled[3] = {false, false, false};
-    bool dimension_axis_enabled[3] = {false, false, false};
     std::array<float, 3> model_bounds_min{{0.0f, 0.0f, 0.0f}};
     std::array<float, 3> model_bounds_max{{0.0f, 0.0f, 0.0f}};
     bool model_bounds_valid = false;
@@ -1237,7 +1236,6 @@ void draw_perspective_guides(ModelSource *data)
     if (!data) return;
     bool any_axis = false;
     for (bool enabled : data->guide_axis_enabled) any_axis = any_axis || enabled;
-    for (bool enabled : data->dimension_axis_enabled) any_axis = any_axis || enabled;
     if (!any_axis || !data->model_bounds_valid) return;
 
     gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
@@ -1331,46 +1329,71 @@ void draw_perspective_guides(ModelSource *data)
     const float center_y = data->height * 0.5f + data->position[1] + data->camera_pan_y;
     gs_enable_depth_test(false);
 
-    // Dimension guides use the exact OBJ coordinate bounds as invisible
-    // anchors. No bounding-box geometry is rendered.
+    // For each enabled axis, draw the four parallel edges of the
+    // invisible coordinate bounds. These are the four corner lines of the
+    // axis-aligned model envelope; no box faces or other edges are rendered.
+    // Use the same Solid effect/color and GS_LINES path as the thin guides.
     for (int axis = 0; axis < 3; ++axis) {
-        if (!data->dimension_axis_enabled[axis]) continue;
-        std::array<float, 3> anchor{{
-            (data->model_bounds_min[0] + data->model_bounds_max[0]) * 0.5f,
-            (data->model_bounds_min[1] + data->model_bounds_max[1]) * 0.5f,
-            (data->model_bounds_min[2] + data->model_bounds_max[2]) * 0.5f
-        }};
-        float anchor_x, anchor_y;
-        project(anchor, anchor_x, anchor_y);
+        if (!data->guide_axis_enabled[axis]) continue;
         const auto direction = transform_direction(axis);
         const bool finite_vanishing_point = std::abs(direction[2]) > 1.0e-5f;
         const float vanishing_x = finite_vanishing_point
             ? center_x + focal * direction[0] / direction[2] : center_x;
         const float vanishing_y = finite_vanishing_point
             ? center_y + focal * direction[1] / direction[2] : center_y;
-        float dx = finite_vanishing_point ? vanishing_x - anchor_x : direction[0];
-        float dy = finite_vanishing_point ? vanishing_y - anchor_y : direction[1];
-        const float length = std::sqrt(dx*dx + dy*dy);
-        if (length < 0.5f) continue;
-        dx /= length;
-        dy /= length;
-        constexpr float extension = 5000.0f;
-        constexpr float half_width = 4.5f; // 9-pixel dimension reference
-        const float nx = -dy * half_width;
-        const float ny =  dx * half_width;
-        const float x1 = anchor_x - dx * extension;
-        const float y1 = anchor_y - dy * extension;
-        const float x2 = anchor_x + dx * extension;
-        const float y2 = anchor_y + dy * extension;
-        while (gs_effect_loop(solid, "Solid")) {
-            gs_render_start(true);
-            gs_vertex2f(x1 + nx, y1 + ny);
-            gs_vertex2f(x1 - nx, y1 - ny);
-            gs_vertex2f(x2 + nx, y2 + ny);
-            gs_vertex2f(x2 + nx, y2 + ny);
-            gs_vertex2f(x1 - nx, y1 - ny);
-            gs_vertex2f(x2 - nx, y2 - ny);
-            gs_render_stop(GS_TRIS);
+
+        for (int side_a = 0; side_a < 2; ++side_a) {
+            for (int side_b = 0; side_b < 2; ++side_b) {
+                std::array<float, 3> a = data->model_bounds_min;
+                std::array<float, 3> b = data->model_bounds_min;
+                const int other_a = (axis + 1) % 3;
+                const int other_b = (axis + 2) % 3;
+                a[other_a] = b[other_a] = side_a
+                    ? data->model_bounds_max[other_a] : data->model_bounds_min[other_a];
+                a[other_b] = b[other_b] = side_b
+                    ? data->model_bounds_max[other_b] : data->model_bounds_min[other_b];
+                a[axis] = data->model_bounds_min[axis];
+                b[axis] = data->model_bounds_max[axis];
+
+                float ax, ay, bx, by;
+                project(a, ax, ay);
+                project(b, bx, by);
+                float dx = bx - ax;
+                float dy = by - ay;
+                float length = std::sqrt(dx*dx + dy*dy);
+                if (length < 0.5f) continue;
+                dx /= length;
+                dy /= length;
+
+                // Align the corner guide to the exact shared axis vanishing
+                // point. Use the projected endpoint as its anchor.
+                if (finite_vanishing_point) {
+                    const float vx = vanishing_x - ax;
+                    const float vy = vanishing_y - ay;
+                    const float vl = std::sqrt(vx*vx + vy*vy);
+                    if (vl > 0.5f) { dx = vx / vl; dy = vy / vl; }
+                }
+                constexpr float extension = 5000.0f;
+                const float nx = -dy;
+                const float ny = dx;
+                const float x1 = ax - dx * extension;
+                const float y1 = ay - dy * extension;
+                const float x2 = ax + dx * extension;
+                const float y2 = ay + dy * extension;
+
+                // Nine parallel one-pixel strokes make each box-edge guide
+                // three times thicker than the existing three-pixel guides.
+                while (gs_effect_loop(solid, "Solid")) {
+                    gs_render_start(true);
+                    for (int offset = -4; offset <= 4; ++offset) {
+                        const float ox = nx * static_cast<float>(offset);
+                        const float oy = ny * static_cast<float>(offset);
+                        gs_vertex2f(x1 + ox, y1 + oy);
+                        gs_vertex2f(x2 + ox, y2 + oy);
+                    }
+                    gs_render_stop(GS_LINES);
+                }
+            }
         }
     }
 
@@ -1546,9 +1569,6 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->guide_axis_enabled[0] = obs_data_get_bool(settings, "guide_axis_x");
     data->guide_axis_enabled[1] = obs_data_get_bool(settings, "guide_axis_y");
     data->guide_axis_enabled[2] = obs_data_get_bool(settings, "guide_axis_z");
-    data->dimension_axis_enabled[0] = obs_data_get_bool(settings, "dimension_axis_x");
-    data->dimension_axis_enabled[1] = obs_data_get_bool(settings, "dimension_axis_y");
-    data->dimension_axis_enabled[2] = obs_data_get_bool(settings, "dimension_axis_z");
     for (int i = 0; i < 3; ++i) {
         const char *p = i == 0 ? "position_x" : i == 1 ? "position_y" : "position_z";
         const char *r = i == 0 ? "rotation_x" : i == 1 ? "rotation_y" : "rotation_z";
@@ -1745,9 +1765,6 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_bool(settings, "guide_axis_x", false);
         obs_data_set_bool(settings, "guide_axis_y", false);
         obs_data_set_bool(settings, "guide_axis_z", false);
-        obs_data_set_bool(settings, "dimension_axis_x", false);
-        obs_data_set_bool(settings, "dimension_axis_y", false);
-        obs_data_set_bool(settings, "dimension_axis_z", false);
         obs_data_set_string(settings, "environment_path", "");
         obs_data_set_double(settings, "environment_intensity", 1.0);
     }
@@ -2234,11 +2251,6 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_bool(guides, "guide_axis_z", "Z-axis guides");
     obs_properties_add_group(props, "perspective_guides", "Perspective Guides", OBS_GROUP_NORMAL, guides);
 
-    obs_properties_t *dimensions = obs_properties_create();
-    obs_properties_add_bool(dimensions, "dimension_axis_x", "X dimension guide");
-    obs_properties_add_bool(dimensions, "dimension_axis_y", "Y dimension guide");
-    obs_properties_add_bool(dimensions, "dimension_axis_z", "Z dimension guide");
-    obs_properties_add_group(props, "model_dimensions", "Model Dimensions", OBS_GROUP_NORMAL, dimensions);
     return props;
 }
 
@@ -2280,9 +2292,6 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_bool(settings, "guide_axis_x", false);
     obs_data_set_default_bool(settings, "guide_axis_y", false);
     obs_data_set_default_bool(settings, "guide_axis_z", false);
-    obs_data_set_default_bool(settings, "dimension_axis_x", false);
-    obs_data_set_default_bool(settings, "dimension_axis_y", false);
-    obs_data_set_default_bool(settings, "dimension_axis_z", false);
     obs_data_set_default_string(settings, "environment_path", "");
     obs_data_set_default_double(settings, "environment_intensity", 1.0);
 }
