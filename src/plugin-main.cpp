@@ -266,6 +266,10 @@ void record_settings_change(ModelSource *data, obs_data_t *before, obs_data_t *a
                                           return item.source_name == name;
                                       }),
                        redo_history.end());
+    blog(LOG_INFO, "[3D Model Source][UNDO-DIAG] Recorded change: source='%s', key='%s', undo_entries=%zu.",
+         name.c_str(), entry.key.c_str(),
+         static_cast<size_t>(std::count_if(undo_history.begin(), undo_history.end(),
+             [&name](const SettingsHistoryEntry &item) { return item.source_name == name; })));
 }
 
 bool apply_history_entry(const SettingsHistoryEntry &entry, bool use_after)
@@ -362,11 +366,50 @@ bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
         return QObject::eventFilter(watched, event);
 
     QWidget *focus = QApplication::focusWidget();
+    QWidget *window = focus ? focus->window() : nullptr;
+    bool in_properties_view = false;
+    std::string focus_chain;
+    for (QWidget *widget = focus; widget; widget = widget->parentWidget()) {
+        if (!focus_chain.empty()) focus_chain += " <- ";
+        focus_chain += widget->metaObject()->className();
+        if (std::strcmp(widget->metaObject()->className(), "OBSPropertiesView") == 0)
+            in_properties_view = true;
+        if (widget == window) break;
+    }
     const std::string source_name = focused_plugin_properties_source(focus);
+    blog(LOG_INFO,
+         "[3D Model Source][UNDO-DIAG] %s key: watched='%s', focus='%s', window='%s', title='%s', properties_view=%s, source='%s'.",
+         redo ? "Redo" : "Undo",
+         watched ? watched->metaObject()->className() : "(null)",
+         focus ? focus->metaObject()->className() : "(null)",
+         window ? window->metaObject()->className() : "(null)",
+         window ? window->windowTitle().toUtf8().constData() : "(null)",
+         in_properties_view ? "YES" : "NO",
+         source_name.empty() ? "(not matched)" : source_name.c_str());
+
     if (source_name.empty())
         return QObject::eventFilter(watched, event);
 
+    size_t undo_before = 0, redo_before = 0;
+    {
+        std::lock_guard<std::mutex> lock(history_mutex);
+        undo_before = static_cast<size_t>(std::count_if(undo_history.begin(), undo_history.end(),
+            [&source_name](const SettingsHistoryEntry &item) { return item.source_name == source_name; }));
+        redo_before = static_cast<size_t>(std::count_if(redo_history.begin(), redo_history.end(),
+            [&source_name](const SettingsHistoryEntry &item) { return item.source_name == source_name; }));
+    }
     perform_history_step(source_name, redo);
+    size_t undo_after = 0, redo_after = 0;
+    {
+        std::lock_guard<std::mutex> lock(history_mutex);
+        undo_after = static_cast<size_t>(std::count_if(undo_history.begin(), undo_history.end(),
+            [&source_name](const SettingsHistoryEntry &item) { return item.source_name == source_name; }));
+        redo_after = static_cast<size_t>(std::count_if(redo_history.begin(), redo_history.end(),
+            [&source_name](const SettingsHistoryEntry &item) { return item.source_name == source_name; }));
+    }
+    blog(LOG_INFO,
+         "[3D Model Source][UNDO-DIAG] %s applied: source='%s', undo=%zu->%zu, redo=%zu->%zu.",
+         redo ? "Redo" : "Undo", source_name.c_str(), undo_before, undo_after, redo_before, redo_after);
     return true; // Consume only Ctrl+Z / Ctrl+Y while our properties view has focus.
 }
 
