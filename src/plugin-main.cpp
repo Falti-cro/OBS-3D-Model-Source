@@ -1342,7 +1342,7 @@ void draw_perspective_guides(ModelSource *data)
         else if (dy < -1.0e-6f) distance = std::min(distance, -y / dy);
         if (finite_vp) {
             const float vp_distance = std::sqrt((vp_x - x) * (vp_x - x) + (vp_y - y) * (vp_y - y));
-            distance = std::min(distance, std::max(0.0f, vp_distance - 2.0f));
+            distance = std::min(distance, vp_distance);
         }
         if (!(distance > 0.5f) || !std::isfinite(distance)) return false;
         end_x = x + dx * distance;
