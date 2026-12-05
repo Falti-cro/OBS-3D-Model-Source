@@ -1690,14 +1690,15 @@ obs_properties_t *source_properties(void *opaque)
     install_light_direction_overlay(data);
     obs_properties_t *props = obs_properties_create();
 
-    // File paths use short labels; OBS places each path editor beside its label.
-    obs_properties_add_path(props, "obj_path", "OBJ", OBS_PATH_FILE,
+    // Keep the file controls clearly named and left-aligned in the OBS
+    // properties form: the model file first, its optional environment map next.
+    obs_properties_add_path(props, "obj_path", "Model File (OBJ)", OBS_PATH_FILE,
                             "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
     // Selecting an unchanged path does not generate an OBS settings update.
     // Provide an explicit action to reload changed file contents at that path.
-    obs_properties_add_button2(props, "reload_obj", "Reload OBJ",
+    obs_properties_add_button2(props, "reload_obj", "Reload Model",
                                reload_obj_clicked, data);
-    obs_properties_add_path(props, "environment_path", "Env Map", OBS_PATH_FILE,
+    obs_properties_add_path(props, "environment_path", "Environment Map", OBS_PATH_FILE,
                             "Image files (*.png *.jpg *.jpeg *.bmp);;All files (*.*)", nullptr);
 
     // Transform controls are four peer sections; existing setting keys stay unchanged.
