@@ -1244,7 +1244,8 @@ void draw_perspective_guides(ModelSource *data)
     if (!color_param) return;
     vec4 magenta;
     vec4_set(&magenta, 1.0f, 0.0f, 1.0f, 1.0f);
-    gs_effect_set_vec4(color_param, &magenta);
+    vec4 cyan;
+    vec4_set(&cyan, 0.0f, 1.0f, 1.0f, 1.0f);
 
     const float radians = 0.01745329251994329577f;
     const float sx = std::sin(data->rotation[0] * radians);
@@ -1329,10 +1330,9 @@ void draw_perspective_guides(ModelSource *data)
     const float center_y = data->height * 0.5f + data->position[1] + data->camera_pan_y;
     gs_enable_depth_test(false);
 
-    // For each enabled axis, draw the four parallel edges of the
-    // invisible coordinate bounds. These are the four corner lines of the
-    // axis-aligned model envelope; no box faces or other edges are rendered.
-    // Use the same Solid effect/color and GS_LINES path as the thin guides.
+    // Draw the four envelope edges in cyan, separately from the
+    // nine model-derived guides, which remain magenta.
+    gs_effect_set_vec4(color_param, &cyan);
     for (int axis = 0; axis < 3; ++axis) {
         if (!data->guide_axis_enabled[axis]) continue;
         const auto direction = transform_direction(axis);
@@ -1397,6 +1397,7 @@ void draw_perspective_guides(ModelSource *data)
         }
     }
 
+    gs_effect_set_vec4(color_param, &magenta);
     for (int axis = 0; axis < 3; ++axis) {
         if (!data->guide_axis_enabled[axis] || data->guide_edges[axis].empty()) continue;
 
