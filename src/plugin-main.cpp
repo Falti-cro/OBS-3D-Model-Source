@@ -1375,6 +1375,9 @@ void draw_perspective_guides(ModelSource *data)
                 // Nine parallel one-pixel strokes make each box-edge guide
                 // three times thicker than the existing three-pixel guides.
                 while (gs_effect_loop(solid, "Solid")) {
+                    // Reapply the color for every effect pass. OBS may reset
+                    // effect parameters when a pass ends.
+                    gs_effect_set_vec4(color_param, &cyan);
                     gs_render_start(true);
                     for (int offset = -4; offset <= 4; ++offset) {
                         const float ox = nx * static_cast<float>(offset);
@@ -1400,6 +1403,7 @@ void draw_perspective_guides(ModelSource *data)
             ? center_y + focal * direction[1] / direction[2] : center_y;
 
         while (gs_effect_loop(solid, "Solid")) {
+            gs_effect_set_vec4(color_param, &magenta);
             gs_render_start(true);
             for (const auto &edge : data->guide_edges[axis]) {
                 const std::array<float, 3> midpoint{{
