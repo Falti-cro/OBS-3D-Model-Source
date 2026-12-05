@@ -30,6 +30,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <set>
+#include <map>
 
 #include "obj-loader.hpp"
 
@@ -1098,41 +1099,127 @@ void build_guide_edges(ModelSource *data)
     if (!data) return;
     for (auto &edges : data->guide_edges) edges.clear();
 
-    // The OBJ loader expands faces into triangles. Recover unique, near-axis-
-    // aligned triangle edges from those positions; normals/UV seams therefore
-    // do not create duplicate guide lines.
-    std::set<std::array<int, 6>> seen[3];
-    constexpr float alignment_tolerance = 0.035f;
-    constexpr float minimum_length = 0.025f;
+    struct EdgeInfo {
+        std::array<float, 3> a{}, b{};
+        std::array<float, 3> first_normal{};
+        bool crease = false;
+        size_t occurrences = 0;
+        float length = 0.0f;
+    };
+    std::map<std::array<int, 6>, EdgeInfo> unique_edges;
+    std::array<float, 3> bounds_min{{ 1.0e30f, 1.0e30f, 1.0e30f }};
+    std::array<float, 3> bounds_max{{-1.0e30f,-1.0e30f,-1.0e30f}};
+
+    auto quantize = [](const std::array<float, 3> &p) {
+        return std::array<int, 3>{{
+            static_cast<int>(std::lround(p[0] * 10000.0f)),
+            static_cast<int>(std::lround(p[1] * 10000.0f)),
+            static_cast<int>(std::lround(p[2] * 10000.0f))
+        }};
+    };
+
+    // Recover topological edges from the triangle-expanded OBJ mesh. Shared
+    // coplanar triangle edges are tessellation diagonals, not useful guides.
     for (size_t i = 0; i + 2 < data->mesh.vertices.size(); i += 3) {
         const auto &v0 = data->mesh.vertices[i].position;
         const auto &v1 = data->mesh.vertices[i + 1].position;
         const auto &v2 = data->mesh.vertices[i + 2].position;
+        for (int k = 0; k < 3; ++k) {
+            bounds_min[k] = std::min(bounds_min[k], std::min(v0[k], std::min(v1[k], v2[k])));
+            bounds_max[k] = std::max(bounds_max[k], std::max(v0[k], std::max(v1[k], v2[k])));
+        }
+
+        const float ux = v1[0] - v0[0], uy = v1[1] - v0[1], uz = v1[2] - v0[2];
+        const float vx = v2[0] - v0[0], vy = v2[1] - v0[1], vz = v2[2] - v0[2];
+        const float nx = uy * vz - uz * vy;
+        const float ny = uz * vx - ux * vz;
+        const float nz = ux * vy - uy * vx;
+        const float nl = std::sqrt(nx*nx + ny*ny + nz*nz);
+        if (nl < 1.0e-8f) continue;
+        const std::array<float, 3> normal{{nx/nl, ny/nl, nz/nl}};
+
         const std::array<std::pair<const std::array<float, 3> *, const std::array<float, 3> *>, 3> tri_edges{{
             {&v0, &v1}, {&v1, &v2}, {&v2, &v0}
         }};
         for (const auto &edge : tri_edges) {
-            const auto &a = *edge.first;
-            const auto &b = *edge.second;
-            float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
-            const float length = std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
-            if (length < minimum_length) continue;
-            int axis = 0;
-            if (std::abs(d[1]) > std::abs(d[axis])) axis = 1;
-            if (std::abs(d[2]) > std::abs(d[axis])) axis = 2;
-            if (std::abs(d[(axis + 1) % 3]) > length * alignment_tolerance ||
-                std::abs(d[(axis + 2) % 3]) > length * alignment_tolerance)
-                continue;
-
-            std::array<int, 3> qa{}, qb{};
-            for (int k = 0; k < 3; ++k) {
-                qa[k] = static_cast<int>(std::lround(a[k] * 10000.0f));
-                qb[k] = static_cast<int>(std::lround(b[k] * 10000.0f));
-            }
+            auto qa = quantize(*edge.first);
+            auto qb = quantize(*edge.second);
             if (qb < qa) std::swap(qa, qb);
             const std::array<int, 6> key{{qa[0], qa[1], qa[2], qb[0], qb[1], qb[2]}};
-            if (!seen[axis].insert(key).second) continue;
-            data->guide_edges[axis].push_back({a, b});
+            auto &info = unique_edges[key];
+            if (info.occurrences == 0) {
+                info.a = *edge.first;
+                info.b = *edge.second;
+                info.first_normal = normal;
+                const float dx = info.b[0]-info.a[0], dy = info.b[1]-info.a[1], dz = info.b[2]-info.a[2];
+                info.length = std::sqrt(dx*dx + dy*dy + dz*dz);
+            } else {
+                const float dot = std::abs(info.first_normal[0]*normal[0] +
+                                           info.first_normal[1]*normal[1] +
+                                           info.first_normal[2]*normal[2]);
+                if (dot < 0.995f) info.crease = true;
+            }
+            ++info.occurrences;
+        }
+    }
+
+    const float ex = bounds_max[0] - bounds_min[0];
+    const float ey = bounds_max[1] - bounds_min[1];
+    const float ez = bounds_max[2] - bounds_min[2];
+    const float model_diagonal = std::sqrt(ex*ex + ey*ey + ez*ez);
+    const float separation = std::max(model_diagonal * 0.08f, 0.01f);
+    constexpr float alignment_tolerance = 0.01f;
+    constexpr float minimum_length = 0.025f;
+
+    std::vector<EdgeInfo> candidates[3];
+    for (const auto &entry : unique_edges) {
+        const auto &edge = entry.second;
+        // Keep open boundaries and genuine hard creases; discard internal
+        // edges between coplanar triangles.
+        if (edge.occurrences > 1 && !edge.crease) continue;
+        if (edge.length < minimum_length) continue;
+        const float dx = edge.b[0]-edge.a[0];
+        const float dy = edge.b[1]-edge.a[1];
+        const float dz = edge.b[2]-edge.a[2];
+        int axis = 0;
+        if (std::abs(dy) > std::abs(dx)) axis = 1;
+        if (std::abs(dz) > std::abs(axis == 0 ? dx : dy)) axis = 2;
+        const float off_axis = axis == 0 ? std::sqrt(dy*dy + dz*dz) :
+                               axis == 1 ? std::sqrt(dx*dx + dz*dz) :
+                                           std::sqrt(dx*dx + dy*dy);
+        if (off_axis > edge.length * alignment_tolerance) continue;
+        candidates[axis].push_back(edge);
+    }
+
+    // At most three spatially distinct, long, meaningful edges per axis.
+    // The total guide count is therefore capped at nine.
+    for (int axis = 0; axis < 3; ++axis) {
+        auto &list = candidates[axis];
+        std::sort(list.begin(), list.end(), [](const EdgeInfo &a, const EdgeInfo &b) {
+            return a.length > b.length;
+        });
+        std::array<std::array<float, 3>, 3> selected_midpoints{};
+        size_t selected = 0;
+        for (const auto &edge : list) {
+            const std::array<float, 3> midpoint{{
+                (edge.a[0]+edge.b[0])*0.5f,
+                (edge.a[1]+edge.b[1])*0.5f,
+                (edge.a[2]+edge.b[2])*0.5f
+            }};
+            bool separated = true;
+            for (size_t j = 0; j < selected; ++j) {
+                const float dx = midpoint[0]-selected_midpoints[j][0];
+                const float dy = midpoint[1]-selected_midpoints[j][1];
+                const float dz = midpoint[2]-selected_midpoints[j][2];
+                if (dx*dx + dy*dy + dz*dz < separation*separation) {
+                    separated = false;
+                    break;
+                }
+            }
+            if (!separated) continue;
+            data->guide_edges[axis].push_back({edge.a, edge.b});
+            selected_midpoints[selected++] = midpoint;
+            if (selected == 3) break;
         }
     }
 }
