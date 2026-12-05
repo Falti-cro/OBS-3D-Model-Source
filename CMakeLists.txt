@@ -35,6 +35,8 @@ if(NOT OBS_LIBOBS_LIBRARY)
   message(FATAL_ERROR "Could not locate OBS 28 obs.lib under ${OBS_SDK_ROOT}/build64")
 endif()
 
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+
 find_library(OBS_FRONTEND_API_LIBRARY NAMES obs-frontend-api
   HINTS
     "${OBS_SDK_ROOT}/build64/UI/obs-frontend-api/Release"
@@ -51,7 +53,10 @@ target_include_directories(obs-3d-model-source PRIVATE
   "${OBS_FRONTEND_API_INCLUDE_DIR}"
   "${OBS_GENERATED_INCLUDE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(obs-3d-model-source PRIVATE "${OBS_LIBOBS_LIBRARY}" "${OBS_FRONTEND_API_LIBRARY}")
+target_link_libraries(obs-3d-model-source PRIVATE
+  "${OBS_LIBOBS_LIBRARY}"
+  "${OBS_FRONTEND_API_LIBRARY}"
+  Qt6::Widgets)
 target_compile_definitions(obs-3d-model-source PRIVATE
   WIN32_LEAN_AND_MEAN NOMINMAX
   PLUGIN_BUILD_VERSION="${PLUGIN_BUILD_VERSION}")
