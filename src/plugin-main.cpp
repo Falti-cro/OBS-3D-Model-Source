@@ -1,5 +1,6 @@
 #include <obs-module.h>
 #include <obs.h>
+#include <obs-frontend-api.h>
 #include <graphics/graphics.h>
 #include <graphics/matrix4.h>
 #include <util/bmem.h>
@@ -24,6 +25,7 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-3d-model-source", "en-US")
 namespace {
 struct ModelSource {
     obs_source_t *source = nullptr;
+    std::string source_name;
     std::string path;
     std::string environment_path;
     obj::Mesh mesh;
@@ -139,8 +141,8 @@ struct SettingsHistoryEntry {
     std::string key;
     std::string before_json;
     std::string after_json;
-    std::chrono::steady_clock::time_point changed_at;
 };
+
 std::mutex history_mutex;
 std::vector<SettingsHistoryEntry> undo_history;
 std::vector<SettingsHistoryEntry> redo_history;
@@ -148,6 +150,7 @@ std::mutex source_names_mutex;
 std::vector<std::string> plugin_source_names;
 HHOOK keyboard_hook = nullptr;
 DWORD keyboard_hook_thread = 0;
+HWND obs_main_window = nullptr;
 
 std::string serialize_settings(obs_data_t *settings)
 {
@@ -162,12 +165,50 @@ void register_plugin_source(const char *name)
     if (std::find(plugin_source_names.begin(), plugin_source_names.end(), name) == plugin_source_names.end())
         plugin_source_names.emplace_back(name);
 }
+
 void unregister_plugin_source(const char *name)
 {
     if (!name) return;
-    std::lock_guard<std::mutex> lock(source_names_mutex);
-    plugin_source_names.erase(std::remove(plugin_source_names.begin(), plugin_source_names.end(), name),
-                              plugin_source_names.end());
+    {
+        std::lock_guard<std::mutex> lock(source_names_mutex);
+        plugin_source_names.erase(std::remove(plugin_source_names.begin(), plugin_source_names.end(), name),
+                                  plugin_source_names.end());
+    }
+    std::lock_guard<std::mutex> lock(history_mutex);
+    auto remove_source_entries = [name](std::vector<SettingsHistoryEntry> &history) {
+        history.erase(std::remove_if(history.begin(), history.end(),
+                                     [name](const SettingsHistoryEntry &entry) {
+                                         return entry.source_name == name;
+                                     }),
+                      history.end());
+    };
+    remove_source_entries(undo_history);
+    remove_source_entries(redo_history);
+}
+
+void source_renamed(void *opaque, calldata_t *params)
+{
+    auto *data = static_cast<ModelSource *>(opaque);
+    if (!data || !params) return;
+    const char *new_name = calldata_string(params, "new_name");
+    if (!new_name || !*new_name || data->source_name == new_name) return;
+
+    const std::string old_name = data->source_name;
+    const std::string updated_name = new_name;
+    {
+        std::lock_guard<std::mutex> lock(source_names_mutex);
+        plugin_source_names.erase(std::remove(plugin_source_names.begin(), plugin_source_names.end(), old_name),
+                                  plugin_source_names.end());
+        plugin_source_names.push_back(updated_name);
+    }
+    {
+        std::lock_guard<std::mutex> lock(history_mutex);
+        for (auto &entry : undo_history)
+            if (entry.source_name == old_name) entry.source_name = updated_name;
+        for (auto &entry : redo_history)
+            if (entry.source_name == old_name) entry.source_name = updated_name;
+    }
+    data->source_name = updated_name;
 }
 
 std::string changed_setting_key(obs_data_t *before, obs_data_t *after)
@@ -196,33 +237,28 @@ std::string changed_setting_key(obs_data_t *before, obs_data_t *after)
 void record_settings_change(ModelSource *data, obs_data_t *before, obs_data_t *after)
 {
     if (!data || !data->source || !before || !after || applying_undo_redo) return;
-    const char *name = obs_source_get_name(data->source);
-    if (!name || !*name) return;
+    if (data->source_name.empty()) return;
+
     SettingsHistoryEntry entry;
-    entry.source_name = name;
+    entry.source_name = data->source_name;
     entry.key = changed_setting_key(before, after);
     entry.before_json = serialize_settings(before);
     entry.after_json = serialize_settings(after);
-    entry.changed_at = std::chrono::steady_clock::now();
     if (entry.before_json == entry.after_json) return;
 
     std::lock_guard<std::mutex> lock(history_mutex);
-    // Slider drags emit many updates. Merge rapid updates to the same control
-    // into one logical undo step while preserving changes to other controls.
-    if (!undo_history.empty()) {
-        auto &last = undo_history.back();
-        const auto age = entry.changed_at - last.changed_at;
-        if (last.source_name == entry.source_name && last.key == entry.key &&
-            age < std::chrono::milliseconds(500)) {
-            last.after_json = entry.after_json;
-            last.changed_at = entry.changed_at;
-            redo_history.clear();
-            return;
-        }
-    }
+    // Every OBS property update is a separate undo step. In particular, do
+    // not merge rapid slider updates: each emitted value must be undoable.
     undo_history.push_back(std::move(entry));
     if (undo_history.size() > 1000) undo_history.erase(undo_history.begin());
-    redo_history.clear();
+
+    // A new edit invalidates only this source's redo branch.
+    const std::string &name = data->source_name;
+    redo_history.erase(std::remove_if(redo_history.begin(), redo_history.end(),
+                                      [&name](const SettingsHistoryEntry &item) {
+                                          return item.source_name == name;
+                                      }),
+                       redo_history.end());
 }
 
 bool apply_history_entry(const SettingsHistoryEntry &entry, bool use_after)
@@ -231,7 +267,10 @@ bool apply_history_entry(const SettingsHistoryEntry &entry, bool use_after)
     if (!source) return false;
     const std::string &json = use_after ? entry.after_json : entry.before_json;
     obs_data_t *settings = obs_data_create_from_json(json.c_str());
-    if (!settings) { obs_source_release(source); return false; }
+    if (!settings) {
+        obs_source_release(source);
+        return false;
+    }
     applying_undo_redo = true;
     obs_source_update(source, settings);
     applying_undo_redo = false;
@@ -240,29 +279,49 @@ bool apply_history_entry(const SettingsHistoryEntry &entry, bool use_after)
     return true;
 }
 
-void perform_history_step(bool redo)
+void perform_history_step(const std::string &source_name, bool redo)
 {
     SettingsHistoryEntry entry;
     {
         std::lock_guard<std::mutex> lock(history_mutex);
         auto &from = redo ? redo_history : undo_history;
-        if (from.empty()) return;
-        entry = std::move(from.back());
-        from.pop_back();
+        auto it = std::find_if(from.rbegin(), from.rend(),
+                               [&source_name](const SettingsHistoryEntry &item) {
+                                   return item.source_name == source_name;
+                               });
+        if (it == from.rend()) return;
+        auto forward = std::prev(it.base());
+        entry = std::move(*forward);
+        from.erase(forward);
     }
-    if (!apply_history_entry(entry, redo)) return;
+
+    if (!apply_history_entry(entry, redo)) {
+        std::lock_guard<std::mutex> lock(history_mutex);
+        (redo ? redo_history : undo_history).push_back(std::move(entry));
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(history_mutex);
     (redo ? undo_history : redo_history).push_back(std::move(entry));
 }
 
-bool plugin_properties_window_is_active()
+std::string focused_plugin_properties_source()
 {
-    HWND active = GetForegroundWindow();
-    if (!active) return false;
+    if (!obs_main_window || !keyboard_hook_thread) return {};
+
+    GUITHREADINFO info = {};
+    info.cbSize = sizeof(info);
+    if (!GetGUIThreadInfo(keyboard_hook_thread, &info)) return {};
+
+    const HWND active = info.hwndActive;
+    if (!active || active == obs_main_window || GetForegroundWindow() != active) return {};
+    if (info.hwndFocus && GetAncestor(info.hwndFocus, GA_ROOT) != active) return {};
+    if (GetAncestor(active, GA_ROOTOWNER) != obs_main_window) return {};
+
     wchar_t title[512] = {};
-    GetWindowTextW(active, title, 512);
+    if (GetWindowTextW(active, title, static_cast<int>(std::size(title))) <= 0) return {};
     const std::wstring window_title(title);
-    if (window_title.empty()) return false;
+
     std::lock_guard<std::mutex> lock(source_names_mutex);
     for (const auto &name : plugin_source_names) {
         if (name.empty()) continue;
@@ -271,43 +330,72 @@ bool plugin_properties_window_is_active()
         std::wstring wide_name(static_cast<size_t>(chars), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wide_name.data(), chars);
         wide_name.resize(static_cast<size_t>(chars - 1));
-        if (window_title.find(wide_name) != std::wstring::npos &&
-            (window_title.find(L"Properties") != std::wstring::npos ||
-             window_title.find(L"properties") != std::wstring::npos))
-            return true;
+        if (window_title.find(wide_name) != std::wstring::npos)
+            return name;
     }
-    return false;
+    return {};
 }
 
-LRESULT CALLBACK plugin_keyboard_hook(int code, WPARAM message, LPARAM parameter)
+LRESULT CALLBACK plugin_keyboard_hook(int code, WPARAM remove_message, LPARAM parameter)
 {
-    if (code == HC_ACTION && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) &&
-        plugin_properties_window_is_active() &&
-        (GetAsyncKeyState(VK_CONTROL) & 0x8000)) {
-        const auto *key = reinterpret_cast<const KBDLLHOOKSTRUCT *>(parameter);
-        if (key && key->vkCode == 'Z') {
-            perform_history_step((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
-            return 1;
-        }
-        if (key && key->vkCode == 'Y') {
-            perform_history_step(true);
-            return 1;
+    if (code >= 0 && remove_message == PM_REMOVE) {
+        auto *message = reinterpret_cast<MSG *>(parameter);
+        if (message && (message->message == WM_KEYDOWN || message->message == WM_SYSKEYDOWN) &&
+            !(message->lParam & (1LL << 30)) &&
+            (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
+            !(GetAsyncKeyState(VK_MENU) & 0x8000)) {
+            const std::string source_name = focused_plugin_properties_source();
+            if (!source_name.empty()) {
+                const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                if (message->wParam == 'Z') {
+                    perform_history_step(source_name, shift);
+                    message->message = WM_NULL;
+                    message->wParam = 0;
+                    message->lParam = 0;
+                } else if (message->wParam == 'Y' && !shift) {
+                    perform_history_step(source_name, true);
+                    message->message = WM_NULL;
+                    message->wParam = 0;
+                    message->lParam = 0;
+                }
+            }
         }
     }
-    return CallNextHookEx(keyboard_hook, code, message, parameter);
+    return CallNextHookEx(keyboard_hook, code, remove_message, parameter);
 }
 
 void install_plugin_keyboard_hook()
 {
     if (keyboard_hook) return;
-    // A thread-specific WH_KEYBOARD hook misses keystrokes when OBS opens
-    // the properties dialog on a different UI thread. Use a low-level hook
-    // and keep interception strictly gated by the active plugin properties window.
-    keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, plugin_keyboard_hook,
-                                      GetModuleHandleW(nullptr), 0);
-    if (!keyboard_hook)
-        blog(LOG_WARNING, "[3D Model Source] Could not install focus-scoped Undo/Redo keyboard hook (error=%lu).",
+
+    obs_main_window = static_cast<HWND>(obs_frontend_get_main_window_handle());
+    if (!obs_main_window) {
+        blog(LOG_WARNING, "[3D Model Source] OBS main window is unavailable; Undo/Redo hook not installed yet.");
+        return;
+    }
+
+    DWORD process_id = 0;
+    keyboard_hook_thread = GetWindowThreadProcessId(obs_main_window, &process_id);
+    if (!keyboard_hook_thread || process_id != GetCurrentProcessId()) {
+        keyboard_hook_thread = 0;
+        obs_main_window = nullptr;
+        blog(LOG_WARNING, "[3D Model Source] Could not identify the OBS UI thread for Undo/Redo.");
+        return;
+    }
+
+    // Hook the actual OBS UI thread's message queue. This avoids the previous
+    // process-wide low-level hook and leaves every other window untouched.
+    keyboard_hook = SetWindowsHookExW(WH_GETMESSAGE, plugin_keyboard_hook, nullptr,
+                                      keyboard_hook_thread);
+    if (!keyboard_hook) {
+        blog(LOG_WARNING, "[3D Model Source] Could not install focus-scoped Undo/Redo message hook (error=%lu).",
              GetLastError());
+        keyboard_hook_thread = 0;
+        obs_main_window = nullptr;
+    } else {
+        blog(LOG_INFO, "[3D Model Source] Focus-scoped Undo/Redo hook installed on OBS UI thread %lu.",
+             keyboard_hook_thread);
+    }
 }
 
 const char *source_name(void *) { return "3D Model Source (OBJ)"; }
@@ -530,7 +618,9 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
 {
     auto *data = new ModelSource();
     data->source = source;
-    register_plugin_source(obs_source_get_name(source));
+    data->source_name = obs_source_get_name(source) ? obs_source_get_name(source) : "";
+    register_plugin_source(data->source_name.c_str());
+    signal_handler_connect(obs_source_get_signal_handler(source), "rename", source_renamed, data);
     const char *path = obs_data_get_string(settings, "obj_path");
     if (path) data->path = path;
     const char *environment_path = obs_data_get_string(settings, "environment_path");
@@ -688,7 +778,10 @@ void source_destroy(void *opaque)
     release_gpu(data);
     blog(LOG_INFO, "[3D Model Source] Destroying source (OBJ='%s').", data->path.c_str());
     obs_leave_graphics();
-    if (data->source) unregister_plugin_source(obs_source_get_name(data->source));
+    if (data->source) {
+        signal_handler_disconnect(obs_source_get_signal_handler(data->source), "rename", source_renamed, data);
+        unregister_plugin_source(data->source_name.c_str());
+    }
     if (data->undo_snapshot)
         obs_data_release(data->undo_snapshot);
     delete data;
@@ -1092,6 +1185,7 @@ void source_render(void *opaque, gs_effect_t *)
 }
 obs_properties_t *source_properties(void *)
 {
+    install_plugin_keyboard_hook();
     obs_properties_t *props = obs_properties_create();
 
     // File paths use short labels; OBS places each path editor beside its label.
@@ -1216,7 +1310,6 @@ bool obs_module_load(void)
     info.get_properties = source_properties;
     info.video_render = source_render;
     obs_register_source(&info);
-    install_plugin_keyboard_hook();
     blog(LOG_INFO, "[obs-3d-model-source] registered real-time OBJ 3D source");
     return true;
 }
@@ -1227,4 +1320,6 @@ void obs_module_unload(void)
         UnhookWindowsHookEx(keyboard_hook);
         keyboard_hook = nullptr;
     }
+    keyboard_hook_thread = 0;
+    obs_main_window = nullptr;
 }
