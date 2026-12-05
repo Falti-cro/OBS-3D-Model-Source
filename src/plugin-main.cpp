@@ -456,6 +456,65 @@ protected:
             center.x() > width() + 40 || center.y() > height() + 40)
             return;
 
+        // Match the helper-line depth test: project the model's actual
+        // triangles and compare their interpolated camera depth at the bulb
+        // center. If any surface is nearer than the bulb, hide the bulb.
+        auto transform_vertex = [&](const std::array<float, 3> &position) {
+            double vx = position[0] * 180.0 * source_->scale[0];
+            double vy = position[1] * 180.0 * source_->scale[1];
+            double vz = position[2] * 180.0 * source_->scale[2];
+            auto rotate = [&](double angle, int axis) {
+                const double sn = std::sin(angle), cs = std::cos(angle);
+                if (axis == 0) { const double ny = vy * cs - vz * sn; vz = vy * sn + vz * cs; vy = ny; }
+                else if (axis == 1) { const double nx = vx * cs + vz * sn; vz = -vx * sn + vz * cs; vx = nx; }
+                else { const double nx = vx * cs - vy * sn; vy = vx * sn + vy * cs; vx = nx; }
+            };
+            rotate(source_->rotation[0] * radians, 0);
+            rotate(source_->rotation[1] * radians, 1);
+            rotate(source_->rotation[2] * radians, 2);
+            rotate(source_->camera_orbit_x * radians, 0);
+            rotate(source_->camera_orbit_y * radians, 1);
+            rotate(source_->camera_tilt * radians, 0);
+            vy -= source_->camera_height;
+            vx *= source_->camera_zoom;
+            vy *= source_->camera_zoom;
+            vz = vz * source_->camera_zoom + source_->position[2];
+            return std::array<double, 3>{{vx, vy, vz}};
+        };
+        auto project_vertex = [&](const std::array<double, 3> &v, double &sx, double &sy) {
+            const double d = focal + v[2];
+            if (d <= focal * 0.1) return false;
+            sx = source_->width * 0.5 + source_->position[0] + source_->camera_pan_x + v[0] * focal / d;
+            sy = source_->height * 0.5 + source_->position[1] + source_->camera_pan_y + v[1] * focal / d;
+            return true;
+        };
+        const double bulb_depth = focal + z;
+        bool bulb_occluded = false;
+        const auto &vertices = source_->mesh.vertices;
+        for (size_t i = 0; i + 2 < vertices.size(); i += 3) {
+            const auto a = transform_vertex(vertices[i].position);
+            const auto b = transform_vertex(vertices[i + 1].position);
+            const auto d = transform_vertex(vertices[i + 2].position);
+            double ax, ay, bx, by, dx, dy;
+            if (!project_vertex(a, ax, ay) || !project_vertex(b, bx, by) ||
+                !project_vertex(d, dx, dy))
+                continue;
+            const double denom = (by - dy) * (ax - dx) + (dx - bx) * (ay - dy);
+            if (std::abs(denom) < 1.0e-8) continue;
+            const double wa = ((by - dy) * (px - dx) + (dx - bx) * (py - dy)) / denom;
+            const double wb = ((dy - ay) * (px - dx) + (ax - dx) * (py - dy)) / denom;
+            const double wc = 1.0 - wa - wb;
+            if (wa < -1.0e-5 || wb < -1.0e-5 || wc < -1.0e-5) continue;
+            const double inverse_depth = wa / (focal + a[2]) +
+                                         wb / (focal + b[2]) +
+                                         wc / (focal + d[2]);
+            if (inverse_depth > 0.0 && 1.0 / inverse_depth < bulb_depth - 0.5) {
+                bulb_occluded = true;
+                break;
+            }
+        }
+        if (bulb_occluded) return;
+
         const QRgb packed = static_cast<QRgb>(source_->point_light_color);
         const QColor color(qBlue(packed), qGreen(packed), qRed(packed));
         QPainter painter(this);
