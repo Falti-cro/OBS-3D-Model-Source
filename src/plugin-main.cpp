@@ -388,6 +388,101 @@ private:
     QPointer<QWidget> preview_;
 };
 
+class PointLightPreviewOverlay final : public QWidget {
+public:
+    PointLightPreviewOverlay(ModelSource *source, QWidget *preview, QWidget *dialog)
+        : QWidget(dialog), source_(source), preview_(preview)
+    {
+        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+        setObjectName(QStringLiteral("3dModelPointLightPreviewOverlay"));
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setAutoFillBackground(false);
+        setStyleSheet(QStringLiteral("background: transparent;"));
+        auto *timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this]() {
+            if (preview_ && preview_->isVisible()) {
+                setFixedSize(preview_->size());
+                move(preview_->mapToGlobal(QPoint(0, 0)));
+                show();
+                raise();
+            } else {
+                hide();
+            }
+            update();
+        });
+        timer->start(33);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!source_ || !preview_ || !source_->point_light_enabled ||
+            width() <= 0 || height() <= 0 || source_->width == 0 || source_->height == 0)
+            return;
+
+        const double radians = 0.01745329251994329577;
+        double x = source_->point_light_position[0] * 180.0 * source_->scale[0];
+        double y = source_->point_light_position[1] * 180.0 * source_->scale[1];
+        double z = source_->point_light_position[2] * 180.0 * source_->scale[2];
+        auto rotate = [&](double angle, int axis) {
+            const double sn = std::sin(angle), cs = std::cos(angle);
+            if (axis == 0) { const double ny = y * cs - z * sn; z = y * sn + z * cs; y = ny; }
+            else if (axis == 1) { const double nx = x * cs + z * sn; z = -x * sn + z * cs; x = nx; }
+            else { const double nx = x * cs - y * sn; y = x * sn + y * cs; x = nx; }
+        };
+        rotate(source_->rotation[0] * radians, 0);
+        rotate(source_->rotation[1] * radians, 1);
+        rotate(source_->rotation[2] * radians, 2);
+        rotate(source_->camera_orbit_x * radians, 0);
+        rotate(source_->camera_orbit_y * radians, 1);
+        rotate(source_->camera_tilt * radians, 0);
+        y -= source_->camera_height;
+        x *= source_->camera_zoom;
+        y *= source_->camera_zoom;
+        z = z * source_->camera_zoom + source_->position[2];
+
+        const double focal = (static_cast<double>(source_->height) * 0.5) /
+            std::max(std::tan(source_->camera_fov * 0.00872664625997), 0.0001);
+        const double depth = std::max(focal + z, focal * 0.1);
+        const double px = source_->width * 0.5 + source_->position[0] +
+            source_->camera_pan_x + x * focal / depth;
+        const double py = source_->height * 0.5 + source_->position[1] +
+            source_->camera_pan_y + y * focal / depth;
+        const QPointF center(px * width() / source_->width,
+                             py * height() / source_->height);
+        if (center.x() < -40 || center.y() < -40 ||
+            center.x() > width() + 40 || center.y() > height() + 40)
+            return;
+
+        const QRgb packed = static_cast<QRgb>(source_->point_light_color);
+        const QColor color(qBlue(packed), qGreen(packed), qRed(packed));
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QRadialGradient glow(center, 24.0);
+        QColor outer = color;
+        outer.setAlpha(0);
+        QColor inner = color;
+        inner.setAlpha(150);
+        glow.setColorAt(0.0, inner);
+        glow.setColorAt(1.0, outer);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(glow);
+        painter.drawEllipse(center, 24.0, 24.0);
+        painter.setPen(QPen(color.lighter(155), 1.5));
+        painter.setBrush(color);
+        painter.drawEllipse(center, 9.0, 9.0);
+        painter.setPen(QPen(QColor(255, 255, 255, 210), 1.0));
+        painter.setBrush(QColor(255, 255, 255, 90));
+        painter.drawEllipse(center + QPointF(-2.5, -2.5), 3.0, 3.0);
+    }
+
+private:
+    ModelSource *source_ = nullptr;
+    QPointer<QWidget> preview_;
+};
+
 void install_light_direction_overlay(ModelSource *source)
 {
     if (!source || !QApplication::instance()) return;
@@ -418,6 +513,15 @@ void install_light_direction_overlay(ModelSource *source)
             overlay->move(topRight);
             overlay->show();
             overlay->raise();
+
+            auto *pointOverlay = dialog->findChild<PointLightPreviewOverlay *>(
+                QStringLiteral("3dModelPointLightPreviewOverlay"), Qt::FindDirectChildrenOnly);
+            if (!pointOverlay)
+                pointOverlay = new PointLightPreviewOverlay(source, display, dialog);
+            pointOverlay->setFixedSize(display->size());
+            pointOverlay->move(display->mapToGlobal(QPoint(0, 0)));
+            pointOverlay->show();
+            pointOverlay->raise();
             return;
         }
     });
@@ -2108,10 +2212,11 @@ void source_render(void *opaque, gs_effect_t *)
                         data->point_light_enabled ? data->point_light_intensity : 0.0f);
     gs_effect_set_float(data->param_point_light_attenuation, data->point_light_attenuation);
     vec4 point_color;
+    // OBS color properties store colors as 0xAABBGGRR (R in the low byte).
     vec4_set(&point_color,
-             ((data->point_light_color >> 16) & 0xFF) / 255.0f,
+             (data->point_light_color & 0xFF) / 255.0f,
              ((data->point_light_color >> 8) & 0xFF) / 255.0f,
-             (data->point_light_color & 0xFF) / 255.0f, 1.0f);
+             ((data->point_light_color >> 16) & 0xFF) / 255.0f, 1.0f);
     gs_effect_set_vec4(data->param_point_light_color, &point_color);
     gs_effect_set_float(data->param_ambient_intensity, data->ambient_intensity);
     gs_effect_set_float(data->param_specular_intensity, data->specular_intensity);
@@ -2162,36 +2267,6 @@ void source_render(void *opaque, gs_effect_t *)
         }
     }
     draw_perspective_guides(data);
-    if (data->point_light_enabled) {
-        const float focal = (static_cast<float>(data->height) * 0.5f) /
-            std::max(std::tan(data->camera_fov * 0.00872664625997f), 0.0001f);
-        const float view_depth = std::max(focal + plz, focal * 0.1f);
-        const float screen_x = data->width * 0.5f + data->position[0] + data->camera_pan_x + plx * focal / view_depth;
-        const float screen_y = data->height * 0.5f + data->position[1] + data->camera_pan_y + ply * focal / view_depth;
-        gs_enable_depth_test(false);
-        gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
-        gs_eparam_t *solid_color = solid ? gs_effect_get_param_by_name(solid, "color") : nullptr;
-        if (solid && solid_color) {
-            vec4 bulb;
-            vec4_set(&bulb, 1.0f, 0.78f, 0.12f, 1.0f);
-            while (gs_effect_loop(solid, "Solid")) {
-                gs_effect_set_vec4(solid_color, &bulb);
-                gs_render_start(true);
-                constexpr int segments = 20;
-                for (int i = 0; i < segments; ++i) {
-                    const float a0 = 6.28318530718f * i / segments;
-                    const float a1 = 6.28318530718f * (i + 1) / segments;
-                    // Six times the original marker diameter.
-                    gs_vertex2f(screen_x + std::cos(a0) * 48.0f, screen_y + std::sin(a0) * 48.0f);
-                    gs_vertex2f(screen_x + std::cos(a1) * 48.0f, screen_y + std::sin(a1) * 48.0f);
-                    gs_vertex2f(screen_x + std::cos(a0) * 78.0f, screen_y + std::sin(a0) * 78.0f);
-                    gs_vertex2f(screen_x + std::cos(a1) * 78.0f, screen_y + std::sin(a1) * 78.0f);
-                }
-                gs_render_stop(GS_LINES);
-            }
-        }
-        gs_enable_depth_test(true);
-    }
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
@@ -2449,7 +2524,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "point_light_z", 0.0);
     obs_data_set_default_double(settings, "point_light_intensity", 4.0);
     obs_data_set_default_double(settings, "point_light_attenuation", 0.0005);
-    obs_data_set_default_int(settings, "point_light_color", 0xFFC040);
+    obs_data_set_default_int(settings, "point_light_color", 0x40C0FF);
     obs_data_set_default_double(settings, "ambient_intensity", 0.4);
     obs_data_set_default_double(settings, "specular_intensity", 1.0);
     obs_data_set_default_bool(settings, "force_lighting", false);
