@@ -31,7 +31,15 @@ if(NOT OBS_LIBOBS_LIBRARY)
   message(FATAL_ERROR "Could not locate OBS 28 obs.lib under ${OBS_SDK_ROOT}/build64")
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+# OBS 28.1.2's Windows build script installs its pinned Qt 6.3.1
+# package into this dependency prefix. Reuse that exact package instead of
+# relying on a system-wide Qt installation.
+set(OBS_WINDOWS_DEPS_DIR "${OBS_SDK_ROOT}/../obs-build-dependencies/windows-deps-2022-08-02-x64")
+if(NOT EXISTS "${OBS_WINDOWS_DEPS_DIR}/lib/cmake/Qt6/Qt6Config.cmake")
+  message(FATAL_ERROR "OBS 28 Qt package not found at ${OBS_WINDOWS_DEPS_DIR}/lib/cmake/Qt6/Qt6Config.cmake")
+endif()
+list(PREPEND CMAKE_PREFIX_PATH "${OBS_WINDOWS_DEPS_DIR}")
+find_package(Qt6 6.3.1 EXACT REQUIRED COMPONENTS Widgets)
 
 
 add_library(obs-3d-model-source MODULE src/plugin-main.cpp src/obj-loader.cpp)
