@@ -53,11 +53,6 @@ void show_message_async(const QString &title, const QString &message, QMessageBo
     });
 }
 
-void log_obj_load_failure(const char *path, const char *reason)
-{
-    blog(LOG_ERROR, "[3D Model Source] Failed to load OBJ '%s': %s",
-         path ? path : "(not set)", reason && *reason ? reason : "Unknown loading error");
-}
 }
 #define blog(...) do { if (false) blog(__VA_ARGS__); } while (0)
 
@@ -745,10 +740,7 @@ void record_settings_change(ModelSource *data, obs_data_t *before, obs_data_t *a
                                           return item.source_name == name;
                                       }),
                        redo_history.end());
-    blog(LOG_INFO, "[3D Model Source][UNDO] Stored full settings snapshot: source='%s', undo_entries=%zu.",
-         name.c_str(),
-         static_cast<size_t>(std::count_if(undo_history.begin(), undo_history.end(),
-             [&name](const SettingsHistoryEntry &item) { return item.source_name == name; })));
+
 }
 
 bool slider_edit_active(const std::string &source_name)
@@ -813,8 +805,7 @@ void finish_slider_edit(const std::string &source_name)
                                           return item.source_name == source_name;
                                       }),
                        redo_history.end());
-    blog(LOG_INFO, "[3D Model Source][UNDO] Slider released; stored one full settings snapshot: source='%s'.",
-         source_name.c_str());
+
 }
 
 void mark_pending_restore(const std::string &source_name)
@@ -962,15 +953,7 @@ bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
     QWidget *focus = QApplication::focusWidget();
     QWidget *window = focus ? focus->window() : nullptr;
     const std::string source_name = active_plugin_properties_source(focus);
-    blog(LOG_INFO,
-         "[3D Model Source][UNDO-DIAG] %s key: watched='%s', focus='%s', window='%s', title='%s', plugin_properties_dialog=%s, source='%s'.",
-         redo ? "Redo" : "Undo",
-         watched ? watched->metaObject()->className() : "(null)",
-         focus ? focus->metaObject()->className() : "(null)",
-         window ? window->metaObject()->className() : "(null)",
-         window ? window->windowTitle().toUtf8().constData() : "(null)",
-         source_name.empty() ? "NO" : "YES",
-         source_name.empty() ? "(not matched)" : source_name.c_str());
+
 
     if (source_name.empty())
         return QObject::eventFilter(watched, event);
@@ -992,9 +975,7 @@ bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
         redo_after = static_cast<size_t>(std::count_if(redo_history.begin(), redo_history.end(),
             [&source_name](const SettingsHistoryEntry &item) { return item.source_name == source_name; }));
     }
-    blog(LOG_INFO,
-         "[3D Model Source][UNDO-DIAG] %s applied: source='%s', undo=%zu->%zu, redo=%zu->%zu.",
-         redo ? "Redo" : "Undo", source_name.c_str(), undo_before, undo_after, redo_before, redo_after);
+
 
     // obs_source_update() changes the shared OBS settings object, but existing
     // OBSPropertiesView widgets are not data-bound. Rebuild the visible controls
@@ -1015,10 +996,7 @@ bool UndoRedoEventFilter::eventFilter(QObject *watched, QEvent *event)
                 }
             }
         }
-        blog(LOG_INFO,
-             "[3D Model Source][UNDO-DIAG] Properties refresh %s after %s for source='%s'.",
-             refresh_scheduled ? "scheduled" : "NOT FOUND",
-             redo ? "Redo" : "Undo", source_name.c_str());
+
     }
 
     return true; // Consume only Ctrl+Z / Ctrl+Y while our properties view has focus.
@@ -1031,7 +1009,7 @@ void install_plugin_undo_redo_filter()
 
     undo_redo_event_filter = new UndoRedoEventFilter(QApplication::instance());
     QApplication::instance()->installEventFilter(undo_redo_event_filter);
-    blog(LOG_INFO, "[3D Model Source] Qt Undo/Redo event filter installed.");
+
 }
 
 void remove_plugin_undo_redo_filter()
@@ -1067,7 +1045,7 @@ void autorotate_hotkey(void *opaque, obs_hotkey_id, obs_hotkey_t *, bool pressed
         obs_data_release(settings);
     }
     const char *axis_names[] = {"X", "Y", "Z"};
-    blog(LOG_INFO, "[3D Model Source] Autorotate %s %s via hotkey.", axis_names[axis], enabled ? "enabled" : "disabled");
+
 }
 
 void release_gpu(ModelSource *data)
@@ -1100,7 +1078,7 @@ void release_gpu(ModelSource *data)
 bool upload_mesh(ModelSource *data)
 {
     if (!data || data->mesh.vertices.empty()) {
-        blog(LOG_WARNING, "[3D Model Source] GPU upload skipped: mesh is empty.");
+
         return false;
     }
 
@@ -1108,7 +1086,7 @@ bool upload_mesh(ModelSource *data)
     const uint8_t *white_data[1] = {white_pixel};
     data->fallback_texture = gs_texture_create(1, 1, GS_RGBA, 1, white_data, 0);
     if (!data->fallback_texture) {
-        blog(LOG_ERROR, "[3D Model Source] Could not create white fallback texture.");
+
         return false;
     }
 
@@ -1125,12 +1103,8 @@ bool upload_mesh(ModelSource *data)
         ModelSource::RenderMaterial item;
         item.material = find_material(submesh.material_name);
         item.vertex_count = static_cast<uint32_t>(submesh.vertices.size());
-        blog(LOG_INFO, "[3D Model Source][GPU MATERIAL] Begin material='%s' vertices=%u.",
-             item.material.name.c_str(), item.vertex_count);
-        blog(LOG_INFO, "[3D Model Source][GPU MATERIAL] Material map assignments: BaseColor='%s' Metallic='%s' Roughness='%s'.",
-             item.material.diffuse_map.empty() ? "(EMPTY)" : item.material.diffuse_map.c_str(),
-             item.material.metallic_map.empty() ? "(EMPTY)" : item.material.metallic_map.c_str(),
-             item.material.roughness_map.empty() ? "(EMPTY)" : item.material.roughness_map.c_str());
+
+
 
         gs_vb_data *vb = gs_vbdata_create();
         const size_t count = submesh.vertices.size();
@@ -1151,8 +1125,7 @@ bool upload_mesh(ModelSource *data)
         item.vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
         gs_vbdata_destroy(vb);
         if (!item.vertex_buffer) {
-            blog(LOG_ERROR, "[3D Model Source] Vertex-buffer creation failed for material '%s'.",
-                 item.material.name.c_str());
+
             for (auto &created : data->render_materials) {
                 if (created.vertex_buffer) gs_vertexbuffer_destroy(created.vertex_buffer);
                 if (created.texture) gs_texture_destroy(created.texture);
@@ -1166,55 +1139,38 @@ bool upload_mesh(ModelSource *data)
         }
 
         if (!item.material.diffuse_map.empty()) {
-            blog(LOG_INFO, "[3D Model Source][GPU TEXTURE] BEGIN BaseColor load material='%s' file='%s'.",
-                 item.material.name.c_str(), item.material.diffuse_map.c_str());
+
             item.texture = gs_texture_create_from_file(item.material.diffuse_map.c_str());
             if (!item.texture) {
-                blog(LOG_ERROR, "[3D Model Source][GPU TEXTURE] FAIL BaseColor material='%s' file='%s'.",
-                     item.material.name.c_str(), item.material.diffuse_map.c_str());
+
             } else {
-                blog(LOG_INFO, "[3D Model Source][GPU TEXTURE] SUCCESS BaseColor material='%s' file='%s' dimensions=%ux%u.",
-                     item.material.name.c_str(), item.material.diffuse_map.c_str(),
-                     gs_texture_get_width(item.texture), gs_texture_get_height(item.texture));
+
             }
         } else {
-            blog(LOG_WARNING, "[3D Model Source][GPU TEXTURE] SKIP BaseColor material='%s': MTL supplied no map_Kd path.",
-                 item.material.name.c_str());
+
         }
         auto load_scalar_map = [&](const std::string &path, const char *label) -> gs_texture_t * {
             if (path.empty()) {
-                blog(LOG_WARNING, "[3D Model Source][GPU TEXTURE] SKIP %s material='%s': MTL supplied no map path.",
-                     label, item.material.name.c_str());
+
                 return nullptr;
             }
-            blog(LOG_INFO, "[3D Model Source][GPU TEXTURE] BEGIN %s load material='%s' file='%s'.",
-                 label, item.material.name.c_str(), path.c_str());
+
             gs_texture_t *map = gs_texture_create_from_file(path.c_str());
             if (map) {
-                blog(LOG_INFO, "[3D Model Source][GPU TEXTURE] SUCCESS %s material='%s' file='%s' dimensions=%ux%u.",
-                     label, item.material.name.c_str(), path.c_str(),
-                     gs_texture_get_width(map), gs_texture_get_height(map));
+
             } else {
-                blog(LOG_ERROR, "[3D Model Source][GPU TEXTURE] FAIL %s material='%s' file='%s'.",
-                     label, item.material.name.c_str(), path.c_str());
+
             }
             return map;
         };
         item.metallic_texture = load_scalar_map(item.material.metallic_map, "Metallic");
         item.roughness_texture = load_scalar_map(item.material.roughness_map, "Roughness");
-        blog(LOG_INFO, "[3D Model Source] Material ready: name='%s', vertices=%u, Kd=(%.3f,%.3f,%.3f), metallic=%.3f, roughness=%.3f, opacity=%.3f, diffuse=%s, metallic_map=%s, roughness_map=%s.",
-             item.material.name.c_str(), item.vertex_count,
-             item.material.diffuse[0], item.material.diffuse[1], item.material.diffuse[2],
-             item.material.metallic, item.material.roughness, item.material.opacity,
-             item.texture ? item.material.diffuse_map.c_str() : "(none/fallback)",
-             item.metallic_texture ? item.material.metallic_map.c_str() : "(none)",
-             item.roughness_texture ? item.material.roughness_map.c_str() : "(none)");
+
         data->render_materials.push_back(std::move(item));
     }
     data->vertex_count = 0;
     for (const auto &m : data->render_materials) data->vertex_count += m.vertex_count;
-    blog(LOG_INFO, "[3D Model Source] GPU material upload complete: %zu material groups, %u vertices.",
-         data->render_materials.size(), data->vertex_count);
+
     return !data->render_materials.empty();
 }
 bool is_supported_environment_image(const std::string &path, QString &reason)
@@ -1252,22 +1208,21 @@ void load_environment_map(ModelSource *data)
             gs_texture_destroy(data->environment_texture);
             data->environment_texture = nullptr;
         }
-        blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] No environment map selected; image-based reflections disabled.");
+
         return;
     }
 
-    blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] Loading equirectangular image: '%s'.", data->environment_path.c_str());
+
     gs_texture_t *new_texture = gs_texture_create_from_file(data->environment_path.c_str());
     if (!new_texture) {
-        blog(LOG_ERROR, "[3D Model Source][ENVIRONMENT] FAILED to load '%s'.", data->environment_path.c_str());
+
         return;
     }
 
     if (data->environment_texture)
         gs_texture_destroy(data->environment_texture);
     data->environment_texture = new_texture;
-    blog(LOG_INFO, "[3D Model Source][ENVIRONMENT] Loaded '%s' (%ux%u).", data->environment_path.c_str(),
-         gs_texture_get_width(data->environment_texture), gs_texture_get_height(data->environment_texture));
+
 }
 
 
@@ -1684,19 +1639,18 @@ bool load_model(ModelSource *data)
         return false;
     }
 
-    blog(LOG_INFO, "");
-    blog(LOG_INFO, "[3D Model Source] Loading OBJ: '%s'", data->path.c_str());
+
+
     if (!obj::load(data->path, data->mesh, data->error)) {
-        log_obj_load_failure(data->path.c_str(), data->error.c_str());
+
         return false;
     }
 
-    blog(LOG_INFO, "[3D Model Source] OBJ parsed successfully: %zu triangle vertices.",
-         data->mesh.vertices.size());
+
     build_guide_edges(data);
     if (!upload_mesh(data)) {
         data->error = "The OBJ was parsed, but its GPU buffers or material textures could not be created.";
-        log_obj_load_failure(data->path.c_str(), data->error.c_str());
+
         return false;
     }
     return true;
@@ -1761,8 +1715,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     const char *environment_path = obs_data_get_string(settings, "environment_path");
     if (environment_path) data->environment_path = environment_path;
     data->environment_intensity = static_cast<float>(obs_data_get_double(settings, "environment_intensity"));
-    blog(LOG_INFO, "[3D Model Source] Creating source: OBJ='%s', output=%ux%u.",
-         data->path.empty() ? "(not set)" : data->path.c_str(), data->width, data->height);
+
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
     data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
     data->camera_zoom = static_cast<float>(obs_data_get_double(settings, "camera_zoom"));
@@ -1817,23 +1770,19 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
 
     obs_enter_graphics();
     data->target = gs_texrender_create(GS_RGBA, GS_Z24_S8);
-    blog(data->target ? LOG_INFO : LOG_ERROR,
-         "[3D Model Source] Render target creation: %s.",
-         data->target ? "OK" : "FAILED");
+
 
     char *effect_path = obs_module_file("effects/model.effect");
     char *error = nullptr;
-    blog(LOG_INFO, "[3D Model Source] Loading effect: '%s'.",
-         effect_path ? effect_path : "(path unavailable)");
+
     data->effect = effect_path ? gs_effect_create_from_file(effect_path, &error) : nullptr;
     bfree(effect_path);
     if (error) {
-        blog(LOG_ERROR, "[3D Model Source] Effect compile error: %s", error);
+
         bfree(error);
     }
     if (!data->target || !data->effect) {
-        blog(LOG_ERROR, "[3D Model Source] GPU renderer initialization FAILED (target=%s, effect=%s).",
-             data->target ? "OK" : "NULL", data->effect ? "OK" : "NULL");
+
     } else {
         data->param_target_tex = gs_effect_get_param_by_name(data->effect, "target_tex");
         data->param_width = gs_effect_get_param_by_name(data->effect, "width");
@@ -1910,9 +1859,9 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_has_roughness || !data->param_diffuse_color || !data->param_opacity || !data->param_use_texture ||
             !data->param_metallic || !data->param_roughness || !data->param_metallic_tex ||
             !data->param_roughness_tex || !data->param_use_metallic_map || !data->param_use_roughness_map) {
-            blog(LOG_ERROR, "[3D Model Source] Required model.effect parameters are missing.");
+
         } else {
-            blog(LOG_INFO, "[3D Model Source] Renderer initialized (Custom1 + FXAA Draw techniques).");
+
             load_environment_map(data);
             load_model(data);
         }
@@ -1928,7 +1877,7 @@ void source_destroy(void *opaque)
     if (!data) return;
     obs_enter_graphics();
     release_gpu(data);
-    blog(LOG_INFO, "[3D Model Source] Destroying source (OBJ='%s').", data->path.c_str());
+
     obs_leave_graphics();
     if (data->source) {
         signal_handler_disconnect(obs_source_get_signal_handler(data->source), "rename", source_renamed, data);
@@ -1950,9 +1899,7 @@ void source_update(void *opaque, obs_data_t *settings)
     // Preserve the loaded model for a normal Defaults reset, but never override
     // an explicit Undo/Redo snapshot: restoring an empty path must unload it.
     if (!restoring_snapshot && new_path.empty() && !data->path.empty()) {
-        blog(LOG_INFO,
-             "[3D Model Source] Defaults reset detected: preserving loaded OBJ '%s'.",
-             data->path.c_str());
+
         new_path = data->path;
         obs_data_set_string(settings, "obj_path", data->path.c_str());
     }
@@ -2084,18 +2031,15 @@ void source_update(void *opaque, obs_data_t *settings)
     const char *axis[] = {"X", "Y", "Z"};
     for (int i = 0; i < 3; ++i) {
         if (old_position[i] != data->position[i]) {
-            blog(LOG_INFO, "[3D Model Source] Parameter changed: Position %s: %.4f -> %.4f px.",
-                 axis[i], old_position[i], data->position[i]);
+
             transform_changed = true;
         }
         if (old_rotation[i] != data->rotation[i]) {
-            blog(LOG_INFO, "[3D Model Source] Parameter changed: Rotation %s: %.4f -> %.4f degrees.",
-                 axis[i], old_rotation[i], data->rotation[i]);
+
             transform_changed = true;
         }
         if (old_scale[i] != data->scale[i]) {
-            blog(LOG_INFO, "[3D Model Source] Parameter changed: Scale %s: %.4f -> %.4f.",
-                 axis[i], old_scale[i], data->scale[i]);
+
             transform_changed = true;
         }
     }
@@ -2103,12 +2047,10 @@ void source_update(void *opaque, obs_data_t *settings)
     const float new_camera[8] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_fov, data->camera_pan_x, data->camera_pan_y, data->camera_height, data->camera_tilt};
     for (int i = 0; i < 8; ++i) {
         if (old_camera[i] != new_camera[i]) {
-            // blog(LOG_INFO, "[3D Model Source] Camera control changed: %s: %.4f -> %.4f.", camera_names[i], old_camera[i], new_camera[i]);
             transform_changed = true;
         }
     }
     if (transform_changed) {
-        // blog(LOG_INFO,
         //      "[3D Model Source] Active transform: position=(%.4f, %.4f, %.4f) px, rotation=(%.4f, %.4f, %.4f) deg, scale=(%.4f, %.4f, %.4f).",
         //      data->position[0], data->position[1], data->position[2],
         //      data->rotation[0], data->rotation[1], data->rotation[2],
@@ -2120,8 +2062,7 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_leave_graphics();
     }
     if (path_changed) {
-        blog(LOG_INFO, "[3D Model Source] OBJ path changed to '%s'; reloading model.",
-             data->path.empty() ? "(empty)" : data->path.c_str());
+
         obs_enter_graphics();
         const bool loaded = reload_model_gpu(data);
         obs_leave_graphics();
@@ -2177,14 +2118,8 @@ void source_render(void *opaque, gs_effect_t *)
         std::memcmp(&caller_viewport, &data->last_caller_viewport, sizeof(gs_rect)) != 0 ||
         std::memcmp(&caller_matrix, &data->last_caller_matrix, sizeof(matrix4)) != 0;
     if (caller_state_changed) {
-        blog(LOG_INFO, "[3D Model Source][CROP] Caller state changed: viewport=(%d,%d %dx%d), source=%ux%u.",
-             caller_viewport.x, caller_viewport.y, caller_viewport.cx, caller_viewport.cy,
-             source_width(data), source_height(data));
-        blog(LOG_INFO, "[3D Model Source][CROP] Caller matrix rows: [%.4f %.4f %.4f %.4f] [%.4f %.4f %.4f %.4f] [%.4f %.4f %.4f %.4f] [%.4f %.4f %.4f %.4f].",
-             caller_matrix.x.x, caller_matrix.x.y, caller_matrix.x.z, caller_matrix.x.w,
-             caller_matrix.y.x, caller_matrix.y.y, caller_matrix.y.z, caller_matrix.y.w,
-             caller_matrix.z.x, caller_matrix.z.y, caller_matrix.z.z, caller_matrix.z.w,
-             caller_matrix.t.x, caller_matrix.t.y, caller_matrix.t.z, caller_matrix.t.w);
+
+
         data->last_caller_viewport = caller_viewport;
         data->last_caller_matrix = caller_matrix;
         data->caller_state_logged = true;
@@ -2193,7 +2128,7 @@ void source_render(void *opaque, gs_effect_t *)
     gs_texrender_reset(data->target);
     if (!gs_texrender_begin(data->target, data->width, data->height)) {
         if (!data->texrender_failure_logged) {
-            blog(LOG_ERROR, "[3D Model Source] gs_texrender_begin failed (%ux%u).", data->width, data->height);
+
             data->texrender_failure_logged = true;
         }
         return;
@@ -2202,9 +2137,7 @@ void source_render(void *opaque, gs_effect_t *)
     if (caller_state_changed) {
         gs_rect internal_viewport{};
         gs_get_viewport(&internal_viewport);
-        blog(LOG_INFO, "[3D Model Source][CROP] Inside private texrender: viewport=(%d,%d %dx%d), target=%ux%u.",
-             internal_viewport.x, internal_viewport.y, internal_viewport.cx, internal_viewport.cy,
-             data->width, data->height);
+
     }
 
     // Keep the pixel-space target; VSModel now applies perspective before this orthographic canvas mapping.
@@ -2336,13 +2269,11 @@ void source_render(void *opaque, gs_effect_t *)
         gs_get_viewport(&restored_viewport);
         gs_matrix_get(&restored_matrix);
         const bool matrix_restored = std::memcmp(&caller_matrix, &restored_matrix, sizeof(matrix4)) == 0;
-        blog(LOG_INFO, "[3D Model Source][CROP] After private texrender: viewport=(%d,%d %dx%d), caller_matrix_restored=%s.",
-             restored_viewport.x, restored_viewport.y, restored_viewport.cx, restored_viewport.cy,
-             matrix_restored ? "YES" : "NO");
+
     }
 
     if (!model_pass && !data->effect_no_pass_logged) {
-        blog(LOG_ERROR, "[3D Model Source] Effect technique 'Custom1' executed no pass.");
+
         data->effect_no_pass_logged = true;
     }
 
@@ -2353,7 +2284,7 @@ void source_render(void *opaque, gs_effect_t *)
     }
 
     if (!data->coordinate_diagnostics_logged) {
-        blog(LOG_INFO, "[3D Model Source][COORD] Final Draw input: texture=%ux%u, sprite region=(0,0 %ux%u), UV expected=(0,0)-(1,1), shader width/height=(%.0f,%.0f).", gs_texture_get_width(texture), gs_texture_get_height(texture), data->width, data->height, static_cast<double>(data->width), static_cast<double>(data->height));
+
         data->coordinate_diagnostics_logged = true;
     }
 
@@ -2369,15 +2300,14 @@ void source_render(void *opaque, gs_effect_t *)
         }
 
         if (!data->readback) {
-            blog(LOG_ERROR, "[3D Model Source] GPU readback surface creation FAILED (%ux%u).",
-                 data->width, data->height);
+
             data->target_readback_logged = true;
         } else {
             gs_stage_texture(data->readback, texture);
             uint8_t *pixels = nullptr;
             uint32_t linesize = 0;
             if (!gs_stagesurface_map(data->readback, &pixels, &linesize)) {
-                blog(LOG_ERROR, "[3D Model Source] GPU render-target readback MAP FAILED.");
+
                 data->target_readback_logged = true;
             } else {
                 uint64_t nonzero_alpha = 0;
@@ -2400,16 +2330,9 @@ void source_render(void *opaque, gs_effect_t *)
                 }
                 gs_stagesurface_unmap(data->readback);
                 if (nonzero_alpha) {
-                    blog(LOG_INFO,
-                         "[3D Model Source] GPU render-target readback: alpha_pixels=%llu rgb_pixels=%llu bounds=(%u,%u)-(%u,%u) size=%ux%u pitch=%u.",
-                         static_cast<unsigned long long>(nonzero_alpha),
-                         static_cast<unsigned long long>(nonzero_rgb),
-                         min_x, min_y, max_x, max_y, data->width, data->height, linesize);
+
                 } else {
-                    blog(LOG_WARNING,
-                         "[3D Model Source] GPU render-target readback: ZERO alpha pixels; rgb_pixels=%llu size=%ux%u pitch=%u.",
-                         static_cast<unsigned long long>(nonzero_rgb),
-                         data->width, data->height, linesize);
+
                 }
                 data->target_readback_logged = true;
             }
@@ -2434,11 +2357,10 @@ void source_render(void *opaque, gs_effect_t *)
     }
 
     if (output_pass && !data->render_success_logged) {
-        blog(LOG_INFO, "[3D Model Source] Lua-reference Custom1 + Draw passes executed (%ux%u, %u vertices).",
-             data->width, data->height, data->vertex_count);
+
         data->render_success_logged = true;
     } else if (!output_pass && !data->effect_no_pass_logged) {
-        blog(LOG_ERROR, "[3D Model Source] Effect technique 'Draw' executed no pass.");
+
         data->effect_no_pass_logged = true;
     }
 

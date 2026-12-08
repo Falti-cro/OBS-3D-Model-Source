@@ -62,15 +62,11 @@ std::filesystem::path resolve_texture_path(const std::filesystem::path &mtl_file
     auto exists_file = [](const std::filesystem::path &candidate, const char *reason) {
         std::error_code check_ec;
         const bool exists = std::filesystem::is_regular_file(candidate, check_ec) && !check_ec;
-        blog(LOG_INFO, "[3D Model Source][TEXTURE PATH] candidate reason='%s' path='%s' result=%s%s",
-             reason, candidate.string().c_str(), exists ? "FOUND" : "not found",
-             check_ec ? check_ec.message().c_str() : "");
+
         return exists;
     };
 
-    blog(LOG_INFO, "[3D Model Source][TEXTURE PATH] MTL='%s' raw-map-value='%s' parsed-source='%s' absolute=%s",
-         mtl_file.string().c_str(), value.c_str(), source.string().c_str(),
-         source.is_absolute() ? "yes" : "no");
+
 
     if (exists_file(source, "as-authored"))
         return source.lexically_normal();
@@ -94,25 +90,22 @@ std::filesystem::path resolve_texture_path(const std::filesystem::path &mtl_file
 
     const auto fallback = source.is_absolute() ? source.lexically_normal()
                                                 : (mtl_file.parent_path() / source).lexically_normal();
-    blog(LOG_WARNING, "[3D Model Source][TEXTURE PATH] NO MATCH. Returning fallback candidate='%s'.",
-         fallback.string().c_str());
+
     return fallback;
 }
 
 void load_mtl(const std::filesystem::path &file, Mesh &mesh)
 {
-    blog(LOG_INFO, "[3D Model Source][MTL] Opening material library: '%s'.", file.string().c_str());
+
     std::error_code ec;
     const bool exists = std::filesystem::exists(file, ec);
-    blog(LOG_INFO, "[3D Model Source][MTL] File existence: %s%s.",
-         exists ? "YES" : "NO", ec ? ec.message().c_str() : "");
+
     std::ifstream in(file);
     if (!in) {
-        blog(LOG_ERROR, "[3D Model Source][MTL] FAILED TO OPEN '%s'. Check mtllib name, spaces, path and permissions.",
-             file.string().c_str());
+
         return;
     }
-    blog(LOG_INFO, "[3D Model Source][MTL] File opened successfully.");
+
     Material *current = nullptr;
     std::string line;
     size_t line_no = 0;
@@ -131,8 +124,7 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
             current = &mesh.materials.back();
             current->name = name;
             ++parsed_materials;
-            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu NEW MATERIAL name='%s'.",
-                 line_no, name.c_str());
+
         } else if (current && (tag == "Ka" || tag == "Kd" || tag == "Ks" || tag == "Ke")) {
             std::array<float, 3> *color = tag == "Ka" ? &current->ambient :
                                          tag == "Ks" ? &current->specular :
@@ -141,102 +133,84 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
                 if (tag == "Ka") current->has_ambient = true;
                 else if (tag == "Ks") current->has_specular = true;
                 else if (tag == "Ke") current->has_emissive = true;
-                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' %s=(%.5f,%.5f,%.5f).",
-                     line_no, current->name.c_str(), tag.c_str(), (*color)[0], (*color)[1], (*color)[2]);
+
             } else {
-                blog(LOG_WARNING, "[3D Model Source][MTL] line=%zu material='%s' invalid %s color.",
-                     line_no, current->name.c_str(), tag.c_str());
+
             }
         } else if (current && tag == "Ns") {
             if (row >> current->shininess) {
                 current->shininess = std::max(0.0f, current->shininess);
                 current->has_shininess = true;
-                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Ns shininess=%.5f.",
-                     line_no, current->name.c_str(), current->shininess);
+
             }
         } else if (current && tag == "Ni") {
             if (row >> current->optical_density) {
                 current->optical_density = std::max(1.0f, current->optical_density);
                 current->has_optical_density = true;
-                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Ni optical_density=%.5f.",
-                     line_no, current->name.c_str(), current->optical_density);
+
             }
         } else if (current && tag == "illum") {
             if (row >> current->illumination_model) {
                 current->illumination_model = std::clamp(current->illumination_model, 0, 10);
-                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' illum model=%d.",
-                     line_no, current->name.c_str(), current->illumination_model);
+
             }
         } else if (current && tag == "Pm") {
             row >> current->metallic;
-            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Pm metallic=%.5f.",
-                 line_no, current->name.c_str(), current->metallic);
+
         } else if (current && tag == "Pr") {
             row >> current->roughness;
             current->has_roughness = true;
-            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' Pr roughness=%.5f.",
-                 line_no, current->name.c_str(), current->roughness);
+
         } else if (current && tag == "d") {
             row >> current->opacity;
-            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' opacity(d)=%.5f.",
-                 line_no, current->name.c_str(), current->opacity);
+
         } else if (current && tag == "Tr") {
             float transparency = 0.0f;
             row >> transparency;
             current->opacity = 1.0f - transparency;
-            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' transparency(Tr)=%.5f => opacity=%.5f.",
-                 line_no, current->name.c_str(), transparency, current->opacity);
+
         } else if (current && (tag == "map_Kd" || tag == "map_Pm" || tag == "map_Pr")) {
             std::string value;
             std::getline(row >> std::ws, value);
-            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' directive='%s' raw='%s'.",
-                 line_no, current->name.c_str(), tag.c_str(), value.c_str());
+
             if (!value.empty()) {
                 const std::string resolved = resolve_texture_path(file, value).string();
                 ++parsed_maps;
                 if (tag == "map_Kd") current->diffuse_map = resolved;
                 else if (tag == "map_Pm") current->metallic_map = resolved;
                 else current->roughness_map = resolved;
-                blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' %s resolved='%s'.",
-                     line_no, current->name.c_str(), tag.c_str(), resolved.c_str());
+
             } else {
-                blog(LOG_WARNING, "[3D Model Source][MTL] line=%zu material='%s' directive='%s' has EMPTY filename.",
-                     line_no, current->name.c_str(), tag.c_str());
+
             }
         } else if (tag.rfind("map_", 0) == 0 || tag == "bump" || tag == "map_Bump" ||
                    tag == "norm" || tag == "disp" || tag == "decal" || tag == "refl" || tag == "map_d") {
             std::string value;
             std::getline(row >> std::ws, value);
-            blog(LOG_WARNING, "[3D Model Source][MTL] line=%zu material='%s' UNSUPPORTED TEXTURE DIRECTIVE '%s' raw='%s'.",
-                 line_no, current ? current->name.c_str() : "(before newmtl)", tag.c_str(), value.c_str());
+
         } else {
-            blog(LOG_INFO, "[3D Model Source][MTL] line=%zu material='%s' unhandled directive='%s'.",
-                 line_no, current ? current->name.c_str() : "(none)", tag.c_str());
+
         }
     }
-    blog(LOG_INFO, "[3D Model Source][MTL] Finished '%s': materials=%zu, supported_texture_maps=%zu, stream_error=%s.",
-         file.string().c_str(), parsed_materials, parsed_maps, in.bad() ? "YES" : "no");
+
 }
 }
 
 bool load(const std::string &path, Mesh &mesh, std::string &error)
 {
-    blog(LOG_INFO, "[3D Model Source][OBJ] ===== BEGIN OBJ LOAD =====");
-    blog(LOG_INFO, "[3D Model Source][OBJ] Opening file='%s'.", path.c_str());
+
+
     std::error_code file_ec;
     const bool file_exists = std::filesystem::is_regular_file(path, file_ec);
     const auto file_size = file_exists ? std::filesystem::file_size(path, file_ec) : 0;
-    blog(LOG_INFO, "[3D Model Source][OBJ] File check: exists=%s size=%llu bytes%s.",
-         file_exists ? "YES" : "NO",
-         static_cast<unsigned long long>(file_size),
-         file_ec ? file_ec.message().c_str() : "");
+
     std::ifstream in(path);
     if (!in) {
         error = "Cannot open OBJ file: " + path;
-        blog(LOG_ERROR, "[3D Model Source][OBJ] OPEN FAILED: '%s'.", path.c_str());
+
         return false;
     }
-    blog(LOG_INFO, "[3D Model Source][OBJ] File opened successfully; parsing begins.");
+
 
     std::vector<std::array<float, 3>> positions, normals;
     std::vector<std::array<float, 2>> texcoords;
@@ -282,8 +256,7 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
         } else if (tag == "usemtl") {
             std::getline(row >> std::ws, active_material);
             ++usemtl_count;
-            blog(LOG_INFO, "[3D Model Source][OBJ] line=%zu usemtl='%s'.",
-                 line_no, active_material.c_str());
+
         } else if (tag == "f") {
             ++face_count;
             std::vector<Vertex> face;
@@ -316,40 +289,33 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     }
     if (in.bad()) {
         error = "I/O error while reading OBJ file: " + path;
-        blog(LOG_ERROR, "[3D Model Source][OBJ] READ ERROR after line=%zu.", line_no);
+
         return false;
     }
     if(mesh.vertices.empty()) {
         error="OBJ contains no renderable faces.";
-        blog(LOG_ERROR, "[3D Model Source][OBJ] Parse finished but no renderable faces were found (lines=%zu, positions=%zu, normals=%zu, texcoords=%zu).",
-             line_no, positions.size(), normals.size(), texcoords.size());
+
         return false;
     }
-    blog(LOG_INFO, "[3D Model Source][OBJ] Parse summary: lines=%zu positions=%zu texcoords=%zu normals=%zu faces=%zu usemtl=%zu triangle_vertices=%zu.",
-         line_no, positions.size(), texcoords.size(), normals.size(), face_count,
-         usemtl_count, mesh.vertices.size());
+
 
     const std::filesystem::path obj_file(path);
-    blog(LOG_INFO, "[3D Model Source][OBJ] Parsed mtllib='%s'.", mesh.material_library.c_str());
+
     if (!mesh.material_library.empty()) {
         std::filesystem::path mtl_file(mesh.material_library);
         if (mtl_file.is_relative()) mtl_file = obj_file.parent_path() / mtl_file;
         mtl_file = mtl_file.lexically_normal();
-        blog(LOG_INFO, "[3D Model Source][OBJ] OBJ directory='%s'; resolved MTL='%s'.",
-             obj_file.parent_path().string().c_str(), mtl_file.string().c_str());
+
         load_mtl(mtl_file, mesh);
     } else {
-        blog(LOG_WARNING, "[3D Model Source][OBJ] NO mtllib directive found. Material library will not be loaded.");
+
     }
-    blog(LOG_INFO, "[3D Model Source][OBJ] Material library summary: parsed_materials=%zu, submeshes=%zu.",
-         mesh.materials.size(), mesh.submeshes.size());
+
     for (const auto &submesh : mesh.submeshes) {
         bool matched = false;
         for (const auto &material : mesh.materials)
             if (material.name == submesh.material_name) { matched = true; break; }
-        blog(matched ? LOG_INFO : LOG_WARNING,
-             "[3D Model Source][OBJ] usemtl='%s' => %s in loaded MTL.",
-             submesh.material_name.c_str(), matched ? "MATCHED" : "NO MATCH");
+
     }
 
     // Center and normalize all submeshes using the same model bounds.
@@ -365,10 +331,8 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     for(Submesh &submesh:mesh.submeshes)
         for(Vertex &v:submesh.vertices)
             for(int k=0;k<3;++k) v.position[k]=(v.position[k]-center[k])*normalize;
-    blog(LOG_INFO, "[3D Model Source][OBJ] Normalization: bounds min=(%.6f,%.6f,%.6f) max=(%.6f,%.6f,%.6f), center=(%.6f,%.6f,%.6f), max_extent=%.6f, factor=%.6f.",
-         lo[0], lo[1], lo[2], hi[0], hi[1], hi[2],
-         center[0], center[1], center[2], extent, normalize);
-    blog(LOG_INFO, "[3D Model Source][OBJ] ===== OBJ LOAD COMPLETE =====");
+
+
     return true;
 }
 }
