@@ -93,9 +93,23 @@ jobs:
             Write-Host ($_.FullName.Substring($stage.Length + 1))
           }
 
-      - name: Upload complete plugin package
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc "/DMyAppVersion=${{ env.PLUGIN_BUILD_VERSION }}" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          $setup = Join-Path $pwd "installer-output/setup.exe"
+          if (!(Test-Path $setup)) { throw "Installer not found: $setup" }
+
+      - name: Upload setup.exe
         uses: actions/upload-artifact@v6
         with:
-          name: OBS-3D-Model-Source-OBS28-windows-x64-${{ env.PLUGIN_BUILD_VERSION }}
-          path: stage/**
+          name: OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}
+          path: installer-output/setup.exe
           if-no-files-found: error
