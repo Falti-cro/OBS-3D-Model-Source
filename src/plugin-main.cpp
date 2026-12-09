@@ -773,10 +773,11 @@ protected:
         constexpr double tiltSensitivity = 0.35;
 
         if (active_button_ == Qt::LeftButton) {
-            // Orbit the view around the model; do not alter the model's own
-            // orientation. A small fixed sensitivity and a hard pitch limit
-            // keep repeated gestures predictable and prevent pole flips.
-            constexpr double degreesPerPixel = 0.20;
+            // Orbit the view with a practical mouse sensitivity. A 300 px
+            // horizontal drag now turns the view by 180 degrees. Mouse capture
+            // keeps the gesture active until the button is released, even when
+            // the pointer leaves the preview widget.
+            constexpr double degreesPerPixel = 0.60;
             constexpr double maxPitch = 85.0;
             const double pitch = std::clamp(
                 static_cast<double>(source_->camera_orbit_x) +
