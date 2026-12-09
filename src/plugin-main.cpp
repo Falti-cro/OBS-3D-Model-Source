@@ -166,7 +166,7 @@ struct ModelSource {
     float camera_fov = 53.13f;
     float camera_pan_x = 0.0f;
     float camera_pan_y = 0.0f;
-    float light_direction[3] = {0.4f, -0.7f, -0.6f};
+    float light_direction[3] = {-0.63f, -0.36f, 0.78f};
     float light_intensity = 4.0f;
     bool point_light_enabled = false;
     float point_light_position[3] = {0.0f, 2.0f, 0.0f};
@@ -1981,12 +1981,11 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "camera_fov", 53.13);
         obs_data_set_double(settings, "camera_pan_x", 0.0);
         obs_data_set_double(settings, "camera_pan_y", 0.0);
-        // The shader negates this ray-travel vector to obtain the direction
-        // from the surface toward the light. Negative Z therefore lights the
-        // camera-facing (+Z) side of the model at the default camera angle.
-        obs_data_set_double(settings, "light_x", 0.4);
-        obs_data_set_double(settings, "light_y", -0.7);
-        obs_data_set_double(settings, "light_z", -0.6);
+        // Ray-travel direction calibrated from the tested light-gizmo
+        // orientation so the default main light points toward the model.
+        obs_data_set_double(settings, "light_x", -0.63);
+        obs_data_set_double(settings, "light_y", -0.36);
+        obs_data_set_double(settings, "light_z", 0.78);
         obs_data_set_double(settings, "light_intensity", 4.0);
         obs_data_set_bool(settings, "point_light_enabled", false);
         obs_data_set_double(settings, "point_light_x", 0.0);
