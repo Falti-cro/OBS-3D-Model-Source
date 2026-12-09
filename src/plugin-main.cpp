@@ -552,9 +552,97 @@ void finish_slider_edit(const std::string &source_name);
 // renders a model itself: every gesture updates the source settings, and OBS
 // redraws the same source through its normal rendering pipeline.
 class CameraInteractionOverlay final : public QWidget {
+    struct Vec3 {
+        double x = 0.0, y = 0.0, z = 0.0;
+    };
+    struct Quaternion {
+        double w = 1.0, x = 0.0, y = 0.0, z = 0.0;
+    };
+
+    static double dot(const Vec3 &a, const Vec3 &b)
+    {
+        return a.x*b.x + a.y*b.y + a.z*b.z;
+    }
+
+    static Vec3 cross(const Vec3 &a, const Vec3 &b)
+    {
+        return {a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x};
+    }
+
+    static Vec3 normalized(const Vec3 &v)
+    {
+        const double length = std::sqrt(dot(v, v));
+        return length > 1e-10 ? Vec3{v.x/length, v.y/length, v.z/length}
+                              : Vec3{0.0, 0.0, 1.0};
+    }
+
+    static Quaternion normalized(const Quaternion &q)
+    {
+        const double length = std::sqrt(q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z);
+        return length > 1e-10
+            ? Quaternion{q.w/length, q.x/length, q.y/length, q.z/length}
+            : Quaternion{};
+    }
+
+    static Quaternion multiply(const Quaternion &a, const Quaternion &b)
+    {
+        return {
+            a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z,
+            a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+            a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+            a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w
+        };
+    }
+
+    static Quaternion fromTo(const Vec3 &from, const Vec3 &to)
+    {
+        const double cosine = std::clamp(dot(from, to), -1.0, 1.0);
+        if (cosine < -0.999999) {
+            Vec3 axis = cross(from, {1.0, 0.0, 0.0});
+            if (dot(axis, axis) < 1e-8)
+                axis = cross(from, {0.0, 1.0, 0.0});
+            axis = normalized(axis);
+            return {0.0, axis.x, axis.y, axis.z};
+        }
+
+        const Vec3 axis = cross(from, to);
+        return normalized({1.0 + cosine, axis.x, axis.y, axis.z});
+    }
+
+    static Quaternion orientationFromEulerDegrees(const float rotation[3])
+    {
+        constexpr double toRadians = 0.01745329251994329577;
+        const double hx = rotation[0] * toRadians * 0.5;
+        const double hy = rotation[1] * toRadians * 0.5;
+        const double hz = rotation[2] * toRadians * 0.5;
+        const Quaternion qx{std::cos(hx), std::sin(hx), 0.0, 0.0};
+        const Quaternion qy{std::cos(hy), 0.0, std::sin(hy), 0.0};
+        const Quaternion qz{std::cos(hz), 0.0, 0.0, std::sin(hz)};
+        // The shader applies X, then Y, then Z to each vertex: Rz * Ry * Rx.
+        return normalized(multiply(qz, multiply(qy, qx)));
+    }
+
+    static std::array<double, 3> eulerDegreesFromOrientation(const Quaternion &input)
+    {
+        const Quaternion q = normalized(input);
+        const double sinX = 2.0 * (q.w*q.x + q.y*q.z);
+        const double cosX = 1.0 - 2.0 * (q.x*q.x + q.y*q.y);
+        const double sinY = std::clamp(2.0 * (q.w*q.y - q.z*q.x), -1.0, 1.0);
+        const double sinZ = 2.0 * (q.w*q.z + q.x*q.y);
+        const double cosZ = 1.0 - 2.0 * (q.y*q.y + q.z*q.z);
+        constexpr double toDegrees = 57.295779513082320876;
+        auto wrap = [](double degrees) {
+            degrees = std::fmod(degrees, 360.0);
+            return degrees < 0.0 ? degrees + 360.0 : degrees;
+        };
+        return {wrap(std::atan2(sinX, cosX) * toDegrees),
+                wrap(std::asin(sinY) * toDegrees),
+                wrap(std::atan2(sinZ, cosZ) * toDegrees)};
+    }
+
 public:
     CameraInteractionOverlay(ModelSource *source, QWidget *preview, QWidget *dialog)
-        : QWidget(dialog), source_(source), preview_(preview)
+        : QWidget(dialog), source_(source), preview_(preview), dialog_(dialog)
     {
         setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
                        Qt::WindowDoesNotAcceptFocus);
@@ -576,9 +664,8 @@ public:
                     show();
                 raise();
                 update();
-            } else {
-                if (isVisible())
-                    hide();
+            } else if (isVisible()) {
+                hide();
             }
         });
         timer->start(33);
@@ -593,11 +680,6 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
-
-        // A per-pixel-transparent top-level window is click-through wherever
-        // its alpha is zero on Windows. Keep the entire preview hit-testable
-        // with an effectively invisible alpha value; the visible help panel
-        // is painted normally on top.
         painter.fillRect(rect(), QColor(0, 0, 0, 1));
 
         if (!preview_ || !preview_->isVisible())
@@ -605,8 +687,8 @@ protected:
 
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QString help = QStringLiteral(
-            "LEFT DRAG  Rotate     RIGHT DRAG  Height / Pan     "
-            "SHIFT + RIGHT  Tilt     WHEEL  Zoom");
+            "LEFT DRAG  Rotate freely     RIGHT DRAG  Height / Pan     "
+            "SHIFT + RIGHT  Tilt     MIDDLE  Pan     WHEEL  Zoom");
         QFont font = painter.font();
         font.setPointSizeF(std::max(7.0, font.pointSizeF() - 1.0));
         painter.setFont(font);
@@ -643,6 +725,10 @@ protected:
 
         active_button_ = event->button();
         last_position_ = event->position().toPoint();
+        if (active_button_ == Qt::LeftButton) {
+            drag_orientation_ = orientationFromEulerDegrees(source_->rotation);
+            last_trackball_point_ = trackballPoint(last_position_);
+        }
         begin_slider_edit(source_->source_name);
         setCursor(Qt::ClosedHandCursor);
         grabMouse();
@@ -664,18 +750,21 @@ protected:
             return;
         }
 
-        constexpr double rotationSensitivity = 0.5;
         constexpr double movementSensitivity = 0.75;
         constexpr double tiltSensitivity = 0.35;
 
         if (active_button_ == Qt::LeftButton) {
-            const double rx = std::clamp(
-                static_cast<double>(source_->rotation[0]) + delta.y() * rotationSensitivity,
-                -360.0, 360.0);
-            const double ry = std::clamp(
-                static_cast<double>(source_->rotation[1]) + delta.x() * rotationSensitivity,
-                -360.0, 360.0);
-            applyValues({{"rotation_x", rx}, {"rotation_y", ry}});
+            // Arcball: map pointer positions onto a virtual sphere, compute
+            // the exact rotation between them, and apply it immediately.
+            // There is deliberately no damping or post-release animation.
+            const Vec3 currentPoint = trackballPoint(current);
+            const Quaternion step = fromTo(last_trackball_point_, currentPoint);
+            drag_orientation_ = normalized(multiply(step, drag_orientation_));
+            last_trackball_point_ = currentPoint;
+            const auto euler = eulerDegreesFromOrientation(drag_orientation_);
+            applyValues({{"rotation_x", euler[0]},
+                         {"rotation_y", euler[1]},
+                         {"rotation_z", euler[2]}});
         } else if (active_button_ == Qt::RightButton) {
             const double panX = std::clamp(
                 static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
@@ -741,6 +830,21 @@ protected:
     }
 
 private:
+    Vec3 trackballPoint(const QPoint &position) const
+    {
+        const double radius = std::max(1.0, std::min(width(), height()) * 0.48);
+        double x = (position.x() - width() * 0.5) / radius;
+        double y = (height() * 0.5 - position.y()) / radius;
+        const double lengthSquared = x*x + y*y;
+        if (lengthSquared <= 1.0)
+            return {x, y, std::sqrt(1.0 - lengthSquared)};
+
+        const double inverseLength = 1.0 / std::sqrt(lengthSquared);
+        x *= inverseLength;
+        y *= inverseLength;
+        return {x, y, 0.0};
+    }
+
     void applyValues(const std::vector<std::pair<const char *, double>> &values)
     {
         if (!source_ || !source_->source)
@@ -772,10 +876,12 @@ private:
 
     ModelSource *source_ = nullptr;
     QPointer<QWidget> preview_;
+    QPointer<QWidget> dialog_;
     Qt::MouseButton active_button_ = Qt::NoButton;
     QPoint last_position_;
+    Vec3 last_trackball_point_{};
+    Quaternion drag_orientation_{};
 };
-
 void install_light_direction_overlay(ModelSource *source)
 {
     if (!source || !QApplication::instance()) return;
