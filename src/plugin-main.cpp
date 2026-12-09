@@ -1905,6 +1905,7 @@ void draw_perspective_guides(ModelSource *data)
 
         rotate_vector_by_quaternion(px, py, pz, data->orientation);
 
+        float qx = 0.0f, qy = 0.0f, qz = 0.0f;
         qy = py * coxc - pz * cox;
         qz = py * cox + pz * coxc;
         py = qy; pz = qz;
@@ -1933,16 +1934,9 @@ void draw_perspective_guides(ModelSource *data)
         float py = axis == 1 ? data->scale[1] : 0.0f;
         float pz = axis == 2 ? data->scale[2] : 0.0f;
 
-        float qy = py * cx - pz * sx;
-        float qz = py * sx + pz * cx;
-        py = qy; pz = qz;
-        float qx = px * cy + pz * sy;
-        qz = -px * sy + pz * cy;
-        px = qx; pz = qz;
-        qx = px * cz - py * sz;
-        qy = px * sz + py * cz;
-        px = qx; py = qy;
+        rotate_vector_by_quaternion(px, py, pz, data->orientation);
 
+        float qx = 0.0f, qy = 0.0f, qz = 0.0f;
         qy = py * coxc - pz * cox;
         qz = py * cox + pz * coxc;
         py = qy; pz = qz;
