@@ -98,6 +98,7 @@ struct ModelSource {
     gs_eparam_t *param_specular_intensity = nullptr;
     gs_eparam_t *param_environment_tex = nullptr;
     gs_eparam_t *param_environment_intensity = nullptr;
+    gs_eparam_t *param_studio_reflection_intensity = nullptr;
     gs_eparam_t *param_use_environment = nullptr;
     gs_eparam_t *param_diffuse_tex = nullptr;
     gs_eparam_t *param_normal_tex = nullptr;
@@ -143,6 +144,7 @@ struct ModelSource {
     gs_texture_t *fallback_texture = nullptr;
     gs_texture_t *environment_texture = nullptr;
     float environment_intensity = 1.0f;
+    float studio_reflection_intensity = 1.0f;
     gs_texrender_t *target = nullptr;
     gs_stagesurf_t *readback = nullptr;
     uint32_t width = 1920;
@@ -1761,6 +1763,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     const char *environment_path = obs_data_get_string(settings, "environment_path");
     if (environment_path) data->environment_path = environment_path;
     data->environment_intensity = static_cast<float>(obs_data_get_double(settings, "environment_intensity"));
+    data->studio_reflection_intensity = static_cast<float>(obs_data_get_double(settings, "studio_reflection_intensity"));
 
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
     data->camera_orbit_y = static_cast<float>(obs_data_get_double(settings, "camera_orbit_y"));
@@ -1864,6 +1867,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_specular_intensity = gs_effect_get_param_by_name(data->effect, "specular_intensity");
         data->param_environment_tex = gs_effect_get_param_by_name(data->effect, "environment_tex");
         data->param_environment_intensity = gs_effect_get_param_by_name(data->effect, "environment_intensity");
+        data->param_studio_reflection_intensity = gs_effect_get_param_by_name(data->effect, "studio_reflection_intensity");
         data->param_use_environment = gs_effect_get_param_by_name(data->effect, "use_environment");
         data->param_diffuse_tex = gs_effect_get_param_by_name(data->effect, "diffuse_tex");
         data->param_normal_tex = gs_effect_get_param_by_name(data->effect, "normal_tex");
@@ -1899,7 +1903,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_camera_fov || !data->param_camera_pan_x || !data->param_camera_pan_y ||
             !data->param_light_x || !data->param_light_y || !data->param_light_z ||
             !data->param_light_intensity || !data->param_ambient_intensity || !data->param_specular_intensity ||
-            !data->param_environment_tex || !data->param_environment_intensity || !data->param_use_environment ||
+            !data->param_environment_tex || !data->param_environment_intensity ||
+            !data->param_studio_reflection_intensity || !data->param_use_environment ||
             !data->param_diffuse_tex || !data->param_normal_tex || !data->param_use_normal_map || !data->param_ambient_color || !data->param_specular_color ||
             !data->param_emissive_color || !data->param_shininess || !data->param_optical_density ||
             !data->param_illumination_model || !data->param_force_lighting || !data->param_has_ambient || !data->param_has_specular ||
@@ -2008,6 +2013,7 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_bool(settings, "guide_axis_z", false);
         obs_data_set_string(settings, "environment_path", "");
         obs_data_set_double(settings, "environment_intensity", 1.0);
+        obs_data_set_double(settings, "studio_reflection_intensity", 1.0);
     }
 
     // Reject invalid environment-map selections before changing the active path.
@@ -2039,6 +2045,7 @@ void source_update(void *opaque, obs_data_t *settings)
     const bool environment_path_changed = new_environment_path != data->environment_path;
     data->environment_path = new_environment_path;
     data->environment_intensity = static_cast<float>(obs_data_get_double(settings, "environment_intensity"));
+    data->studio_reflection_intensity = static_cast<float>(obs_data_get_double(settings, "studio_reflection_intensity"));
     const float old_position[3] = {data->position[0], data->position[1], data->position[2]};
     const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
     const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
@@ -2347,6 +2354,7 @@ void source_render(void *opaque, gs_effect_t *)
                           data->environment_texture ? data->environment_texture : data->fallback_texture);
     gs_effect_set_float(data->param_use_environment, data->environment_texture ? 1.0f : 0.0f);
     gs_effect_set_float(data->param_environment_intensity, data->environment_intensity);
+    gs_effect_set_float(data->param_studio_reflection_intensity, data->studio_reflection_intensity);
 
     if (!data->lighting_diagnostics_logged) {
         blog(LOG_INFO, "\n[3D Model Source] RENDER LIGHTING STATE\n  Main light ray direction (UI/world): (%.4f, %.4f, %.4f)\n  Main light intensity: %.4f\n  Ambient intensity: %.4f\n  Specular intensity: %.4f\n  Force lighting: %s\n  Environment texture loaded: %s\n  Environment intensity: %.4f\n  Point light intensity sent to shader: %.4f",
@@ -2651,7 +2659,8 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(lighting, "light_z", "Main Light Direction Z", -1.0, 1.0, 0.01);
     obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 3.0, 0.01);
     obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 20.0, 0.01);
-    obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Reflection Intensity", 0.0, 10.0, 0.01);
+    obs_properties_add_float_slider(lighting, "studio_reflection_intensity", "Studio Reflection Intensity", 0.0, 10.0, 0.01);
+    obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Map Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_group(props, "lighting_section", "Main Directional Light", OBS_GROUP_NORMAL, lighting);
 
     // Independent omnidirectional point light.
@@ -2715,6 +2724,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_bool(settings, "guide_axis_y", false);
     obs_data_set_default_bool(settings, "guide_axis_z", false);
     obs_data_set_default_string(settings, "environment_path", "");
+    obs_data_set_default_double(settings, "studio_reflection_intensity", 1.0);
     obs_data_set_default_double(settings, "environment_intensity", 1.0);
 }
 }
