@@ -15,6 +15,8 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImage>
+#include <QMouseEvent>
+#include <QWheelEvent>
 
 #include <QCoreApplication>
 
@@ -542,6 +544,231 @@ private:
     QPointer<QWidget> preview_;
 };
 
+
+void begin_slider_edit(const std::string &source_name);
+void finish_slider_edit(const std::string &source_name);
+
+// Captures mouse gestures over the real OBS properties preview. It never
+// renders a model itself: every gesture updates the source settings, and OBS
+// redraws the same source through its normal rendering pipeline.
+class CameraInteractionOverlay final : public QWidget {
+public:
+    CameraInteractionOverlay(ModelSource *source, QWidget *preview, QWidget *dialog)
+        : QWidget(dialog), source_(source), preview_(preview)
+    {
+        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
+                       Qt::WindowDoesNotAcceptFocus);
+        setObjectName(QStringLiteral("3dModelCameraInteractionOverlay"));
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setAutoFillBackground(false);
+        setStyleSheet(QStringLiteral("background: transparent;"));
+        setMouseTracking(true);
+        setCursor(Qt::OpenHandCursor);
+
+        auto *timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this]() {
+            if (preview_ && preview_->isVisible()) {
+                if (size() != preview_->size())
+                    setFixedSize(preview_->size());
+                move(preview_->mapToGlobal(QPoint(0, 0)));
+                if (!isVisible())
+                    show();
+                raise();
+                update();
+            } else {
+                if (isVisible())
+                    hide();
+            }
+        });
+        timer->start(33);
+    }
+
+    ~CameraInteractionOverlay() override
+    {
+        finishInteraction();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!preview_ || !preview_->isVisible())
+            return;
+
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QString help = QStringLiteral(
+            "LEFT DRAG  Rotate     RIGHT DRAG  Height / Pan     "
+            "SHIFT + RIGHT  Tilt     WHEEL  Zoom");
+        QFont font = painter.font();
+        font.setPointSizeF(std::max(7.0, font.pointSizeF() - 1.0));
+        painter.setFont(font);
+        const QFontMetrics metrics(font);
+        const int horizontalPadding = 12;
+        const int verticalPadding = 7;
+        const QSize textSize = metrics.size(Qt::TextSingleLine, help);
+        const QRect panel(10, height() - textSize.height() -
+                                  verticalPadding * 2 - 10,
+                          textSize.width() + horizontalPadding * 2,
+                          textSize.height() + verticalPadding * 2);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(18, 20, 24, 190));
+        painter.drawRoundedRect(panel, 6, 6);
+        painter.setPen(QColor(255, 255, 255, 235));
+        painter.drawText(panel.adjusted(horizontalPadding, verticalPadding,
+                                        -horizontalPadding, -verticalPadding),
+                         Qt::AlignVCenter | Qt::AlignLeft, help);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton &&
+            event->button() != Qt::RightButton &&
+            event->button() != Qt::MiddleButton) {
+            QWidget::mousePressEvent(event);
+            return;
+        }
+
+        if (!source_ || !source_->source) {
+            event->ignore();
+            return;
+        }
+
+        active_button_ = event->button();
+        last_position_ = event->position().toPoint();
+        begin_slider_edit(source_->source_name);
+        setCursor(Qt::ClosedHandCursor);
+        grabMouse();
+        event->accept();
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (active_button_ == Qt::NoButton || !source_ || !source_->source) {
+            event->accept();
+            return;
+        }
+
+        const QPoint current = event->position().toPoint();
+        const QPoint delta = current - last_position_;
+        last_position_ = current;
+        if (delta.isNull()) {
+            event->accept();
+            return;
+        }
+
+        constexpr double rotationSensitivity = 0.5;
+        constexpr double movementSensitivity = 0.75;
+        constexpr double tiltSensitivity = 0.35;
+
+        if (active_button_ == Qt::LeftButton) {
+            const double rx = std::clamp(
+                static_cast<double>(source_->rotation[0]) + delta.y() * rotationSensitivity,
+                -360.0, 360.0);
+            const double ry = std::clamp(
+                static_cast<double>(source_->rotation[1]) + delta.x() * rotationSensitivity,
+                -360.0, 360.0);
+            applyValues({{"rotation_x", rx}, {"rotation_y", ry}});
+        } else if (active_button_ == Qt::RightButton) {
+            const double panX = std::clamp(
+                static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
+                -500.0, 500.0);
+            if (event->modifiers() & Qt::ShiftModifier) {
+                const double tilt = std::clamp(
+                    static_cast<double>(source_->camera_tilt) -
+                        delta.y() * tiltSensitivity,
+                    -90.0, 90.0);
+                applyValues({{"camera_pan_x", panX}, {"camera_tilt", tilt}});
+            } else {
+                const double cameraHeight = std::clamp(
+                    static_cast<double>(source_->camera_height) -
+                        delta.y() * movementSensitivity,
+                    -500.0, 500.0);
+                applyValues({{"camera_pan_x", panX},
+                             {"camera_height", cameraHeight}});
+            }
+        } else if (active_button_ == Qt::MiddleButton) {
+            const double panX = std::clamp(
+                static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
+                -500.0, 500.0);
+            const double panY = std::clamp(
+                static_cast<double>(source_->camera_pan_y) - delta.y() * movementSensitivity,
+                -500.0, 500.0);
+            applyValues({{"camera_pan_x", panX}, {"camera_pan_y", panY}});
+        }
+
+        event->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == active_button_) {
+            finishInteraction();
+            event->accept();
+            return;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+
+    void wheelEvent(QWheelEvent *event) override
+    {
+        if (!source_ || !source_->source || event->angleDelta().y() == 0) {
+            event->ignore();
+            return;
+        }
+
+        begin_slider_edit(source_->source_name);
+        const double factor = std::pow(1.0015, event->angleDelta().y());
+        const double zoom = std::clamp(
+            static_cast<double>(source_->camera_zoom) * factor, 0.10, 5.0);
+        applyValues({{"camera_zoom", zoom}});
+        finish_slider_edit(source_->source_name);
+        event->accept();
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        if (active_button_ == Qt::NoButton)
+            setCursor(Qt::OpenHandCursor);
+        QWidget::leaveEvent(event);
+    }
+
+private:
+    void applyValues(const std::vector<std::pair<const char *, double>> &values)
+    {
+        if (!source_ || !source_->source)
+            return;
+
+        obs_data_t *settings = obs_source_get_settings(source_->source);
+        if (!settings)
+            return;
+
+        for (const auto &value : values)
+            obs_data_set_double(settings, value.first, value.second);
+
+        obs_source_update(source_->source, settings);
+        obs_data_release(settings);
+    }
+
+    void finishInteraction()
+    {
+        if (active_button_ == Qt::NoButton)
+            return;
+
+        const std::string sourceName = source_ ? source_->source_name : std::string();
+        active_button_ = Qt::NoButton;
+        if (QWidget::mouseGrabber() == this)
+            releaseMouse();
+        setCursor(Qt::OpenHandCursor);
+        finish_slider_edit(sourceName);
+    }
+
+    ModelSource *source_ = nullptr;
+    QPointer<QWidget> preview_;
+    Qt::MouseButton active_button_ = Qt::NoButton;
+    QPoint last_position_;
+};
+
 void install_light_direction_overlay(ModelSource *source)
 {
     if (!source || !QApplication::instance()) return;
@@ -581,6 +808,15 @@ void install_light_direction_overlay(ModelSource *source)
             pointOverlay->move(display->mapToGlobal(QPoint(0, 0)));
             pointOverlay->show();
             pointOverlay->raise();
+
+            auto *cameraOverlay = dialog->findChild<CameraInteractionOverlay *>(
+                QStringLiteral("3dModelCameraInteractionOverlay"), Qt::FindDirectChildrenOnly);
+            if (!cameraOverlay)
+                cameraOverlay = new CameraInteractionOverlay(source, display, dialog);
+            cameraOverlay->setFixedSize(display->size());
+            cameraOverlay->move(display->mapToGlobal(QPoint(0, 0)));
+            cameraOverlay->show();
+            cameraOverlay->raise();
             return;
         }
     });
