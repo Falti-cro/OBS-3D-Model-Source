@@ -804,7 +804,7 @@ protected:
             // roll, damping, or post-release animation.
             constexpr double radiansPerPixel = 0.0065;
             const double yawHalf = -delta.x() * radiansPerPixel * 0.5;
-            const double pitchHalf = -delta.y() * radiansPerPixel * 0.5;
+            const double pitchHalf = delta.y() * radiansPerPixel * 0.5;
             const Quaternion yawStep{
                 std::cos(yawHalf), 0.0, std::sin(yawHalf), 0.0};
             const Quaternion pitchStep{
