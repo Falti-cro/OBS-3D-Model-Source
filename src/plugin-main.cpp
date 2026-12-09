@@ -61,6 +61,97 @@ void show_message_async(const QString &title, const QString &message, QMessageBo
 OBS_DECLARE_MODULE()
 
 namespace {
+struct ModelQuaternion {
+    double w = 1.0, x = 0.0, y = 0.0, z = 0.0;
+};
+
+static ModelQuaternion normalize_quaternion(const ModelQuaternion &q)
+{
+    const double n = std::sqrt(q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z);
+    return n > 1e-12 ? ModelQuaternion{q.w/n, q.x/n, q.y/n, q.z/n}
+                     : ModelQuaternion{};
+}
+
+static ModelQuaternion multiply_quaternion(const ModelQuaternion &a, const ModelQuaternion &b)
+{
+    return normalize_quaternion({
+        a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z,
+        a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+        a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+        a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w
+    });
+}
+
+static ModelQuaternion quaternion_from_euler_degrees(const float rotation[3])
+{
+    constexpr double toRadians = 0.01745329251994329577;
+    const double hx = rotation[0] * toRadians * 0.5;
+    const double hy = rotation[1] * toRadians * 0.5;
+    const double hz = rotation[2] * toRadians * 0.5;
+    const ModelQuaternion qx{std::cos(hx), std::sin(hx), 0.0, 0.0};
+    const ModelQuaternion qy{std::cos(hy), 0.0, std::sin(hy), 0.0};
+    const ModelQuaternion qz{std::cos(hz), 0.0, 0.0, std::sin(hz)};
+    return multiply_quaternion(qz, multiply_quaternion(qy, qx));
+}
+
+static std::array<double, 3> euler_degrees_from_quaternion(const ModelQuaternion &input)
+{
+    const ModelQuaternion q = normalize_quaternion(input);
+    const double sinX = 2.0 * (q.w*q.x + q.y*q.z);
+    const double cosX = 1.0 - 2.0 * (q.x*q.x + q.y*q.y);
+    const double sinY = std::clamp(2.0 * (q.w*q.y - q.z*q.x), -1.0, 1.0);
+    const double sinZ = 2.0 * (q.w*q.z + q.x*q.y);
+    const double cosZ = 1.0 - 2.0 * (q.y*q.y + q.z*q.z);
+    constexpr double toDegrees = 57.295779513082320876;
+    auto wrap = [](double degrees) {
+        degrees = std::fmod(degrees, 360.0);
+        return degrees < 0.0 ? degrees + 360.0 : degrees;
+    };
+    return {wrap(std::atan2(sinX, cosX) * toDegrees),
+            wrap(std::asin(sinY) * toDegrees),
+            wrap(std::atan2(sinZ, cosZ) * toDegrees)};
+}
+
+static void rotate_vector_by_quaternion(float &x, float &y, float &z,
+                                        const ModelQuaternion &input)
+{
+    const ModelQuaternion q = normalize_quaternion(input);
+    const float tx = 2.0f * static_cast<float>(q.y*z - q.z*y);
+    const float ty = 2.0f * static_cast<float>(q.z*x - q.x*z);
+    const float tz = 2.0f * static_cast<float>(q.x*y - q.y*x);
+    const float cx = static_cast<float>(q.y*tz - q.z*ty);
+    const float cy = static_cast<float>(q.z*tx - q.x*tz);
+    const float cz = static_cast<float>(q.x*ty - q.y*tx);
+    x += static_cast<float>(q.w)*tx + cx;
+    y += static_cast<float>(q.w)*ty + cy;
+    z += static_cast<float>(q.w)*tz + cz;
+}
+
+static ModelQuaternion quaternion_from_settings(obs_data_t *settings, const float legacyRotation[3])
+{
+    const char *keys[] = {"orientation_w", "orientation_x", "orientation_y", "orientation_z"};
+    bool stored = true;
+    for (const char *key : keys)
+        stored = stored && obs_data_has_user_value(settings, key);
+    if (!stored)
+        return quaternion_from_euler_degrees(legacyRotation);
+    return normalize_quaternion({
+        obs_data_get_double(settings, keys[0]),
+        obs_data_get_double(settings, keys[1]),
+        obs_data_get_double(settings, keys[2]),
+        obs_data_get_double(settings, keys[3])
+    });
+}
+
+static void write_quaternion_settings(obs_data_t *settings, const ModelQuaternion &input)
+{
+    const ModelQuaternion q = normalize_quaternion(input);
+    obs_data_set_double(settings, "orientation_w", q.w);
+    obs_data_set_double(settings, "orientation_x", q.x);
+    obs_data_set_double(settings, "orientation_y", q.y);
+    obs_data_set_double(settings, "orientation_z", q.z);
+}
+
 struct ModelSource {
     obs_source_t *source = nullptr;
     std::string source_name;
@@ -78,9 +169,7 @@ struct ModelSource {
     gs_eparam_t *param_position_x = nullptr;
     gs_eparam_t *param_position_y = nullptr;
     gs_eparam_t *param_position_z = nullptr;
-    gs_eparam_t *param_rotation_x = nullptr;
-    gs_eparam_t *param_rotation_y = nullptr;
-    gs_eparam_t *param_rotation_z = nullptr;
+    gs_eparam_t *param_model_orientation = nullptr;
     gs_eparam_t *param_camera_orbit_x = nullptr;
     gs_eparam_t *param_camera_orbit_y = nullptr;
     gs_eparam_t *param_camera_zoom = nullptr;
@@ -157,6 +246,7 @@ struct ModelSource {
     uint32_t vertex_count = 0;
     float position[3] = {0.0f, 0.0f, 0.0f};
     float rotation[3] = {0.0f, 0.0f, 0.0f};
+    ModelQuaternion orientation{};
     float scale[3] = {1.0f, 1.0f, 1.0f};
     std::atomic<bool> autorotate_enabled[3] = {false, false, false};
     float autorotate_speed[3] = {1.0f, 1.0f, 1.0f};
@@ -2221,9 +2311,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_position_x = gs_effect_get_param_by_name(data->effect, "position_x");
         data->param_position_y = gs_effect_get_param_by_name(data->effect, "position_y");
         data->param_position_z = gs_effect_get_param_by_name(data->effect, "position_z");
-        data->param_rotation_x = gs_effect_get_param_by_name(data->effect, "rotation_x");
-        data->param_rotation_y = gs_effect_get_param_by_name(data->effect, "rotation_y");
-        data->param_rotation_z = gs_effect_get_param_by_name(data->effect, "rotation_z");
+        data->param_model_orientation = gs_effect_get_param_by_name(data->effect, "model_orientation");
         data->param_camera_orbit_x = gs_effect_get_param_by_name(data->effect, "camera_orbit_x");
         data->param_camera_orbit_y = gs_effect_get_param_by_name(data->effect, "camera_orbit_y");
         data->param_camera_zoom = gs_effect_get_param_by_name(data->effect, "camera_zoom");
@@ -2276,7 +2364,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         if (!data->param_target_tex || !data->param_width || !data->param_height ||
             !data->param_scale_x || !data->param_scale_y || !data->param_scale_z ||
             !data->param_position_x || !data->param_position_y || !data->param_position_z ||
-            !data->param_rotation_x || !data->param_rotation_y || !data->param_rotation_z ||
+            !data->param_model_orientation ||
             !data->param_camera_orbit_x || !data->param_camera_orbit_y ||
             !data->param_camera_zoom || !data->param_camera_height || !data->param_camera_tilt ||
             !data->param_camera_fov || !data->param_camera_pan_x || !data->param_camera_pan_y ||
@@ -2657,10 +2745,13 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_position_x, data->position[0]);
     gs_effect_set_float(data->param_position_y, data->position[1]);
     gs_effect_set_float(data->param_position_z, data->position[2]);
+    vec4 model_orientation;
+    const ModelQuaternion orientation = normalize_quaternion(data->orientation);
+    vec4_set(&model_orientation, static_cast<float>(orientation.w),
+             static_cast<float>(orientation.x), static_cast<float>(orientation.y),
+             static_cast<float>(orientation.z));
+    gs_effect_set_vec4(data->param_model_orientation, &model_orientation);
     const float radians = 0.01745329251994329577f;
-    gs_effect_set_float(data->param_rotation_x, data->rotation[0] * radians);
-    gs_effect_set_float(data->param_rotation_y, data->rotation[1] * radians);
-    gs_effect_set_float(data->param_rotation_z, data->rotation[2] * radians);
     gs_effect_set_float(data->param_camera_orbit_x, data->camera_orbit_x * radians);
     gs_effect_set_float(data->param_camera_orbit_y, data->camera_orbit_y * radians);
     gs_effect_set_float(data->param_camera_zoom, data->camera_zoom);
