@@ -94,36 +94,6 @@ static ModelQuaternion quaternion_from_euler_degrees(const float rotation[3])
     return multiply_quaternion(qz, multiply_quaternion(qy, qx));
 }
 
-static std::array<double, 3> euler_degrees_from_quaternion(const ModelQuaternion &input)
-{
-    const ModelQuaternion q = normalize_quaternion(input);
-    const double sinY = std::clamp(2.0 * (q.w*q.y - q.z*q.x), -1.0, 1.0);
-    double rotationX = 0.0;
-    double rotationZ = 0.0;
-    if (sinY > 0.9999999) {
-        // At +90 degrees, X and Z collapse into one Euler degree of freedom.
-        // Choose X=0 and retain their combined orientation in Z.
-        rotationZ = std::atan2(-2.0 * (q.x*q.y - q.w*q.z),
-                                2.0 * (q.x*q.z + q.w*q.y));
-    } else if (sinY < -0.9999999) {
-        // At -90 degrees the combined angle has the opposite matrix sign.
-        rotationZ = std::atan2(-2.0 * (q.x*q.y - q.w*q.z),
-                               -2.0 * (q.x*q.z + q.w*q.y));
-    } else {
-        rotationX = std::atan2(2.0 * (q.w*q.x + q.y*q.z),
-                              1.0 - 2.0 * (q.x*q.x + q.y*q.y));
-        rotationZ = std::atan2(2.0 * (q.w*q.z + q.x*q.y),
-                              1.0 - 2.0 * (q.y*q.y + q.z*q.z));
-    }
-    constexpr double toDegrees = 57.295779513082320876;
-    auto wrap = [](double degrees) {
-        degrees = std::fmod(degrees, 360.0);
-        return degrees < 0.0 ? degrees + 360.0 : degrees;
-    };
-    return {wrap(rotationX * toDegrees),
-            wrap(std::asin(sinY) * toDegrees),
-            wrap(rotationZ * toDegrees)};
-}
 
 template<typename T>
 static void rotate_vector_by_quaternion(T &x, T &y, T &z, const ModelQuaternion &input)
@@ -2713,9 +2683,7 @@ void source_render(void *opaque, gs_effect_t *)
             // current orientation. It never decomposes through Euler angles.
             data->orientation = multiply_quaternion(delta, data->orientation);
         }
-        const auto euler = euler_degrees_from_quaternion(data->orientation);
-        for (int axis = 0; axis < 3; ++axis)
-            data->rotation[axis] = static_cast<float>(euler[axis]);
+
     }
     data->last_render_time = now;
     data->has_last_render_time = true;
