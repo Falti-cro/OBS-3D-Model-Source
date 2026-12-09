@@ -671,28 +671,8 @@ protected:
         if (!preview_ || !preview_->isVisible())
             return;
 
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        const QString help = QStringLiteral(
-            "LEFT DRAG  Orbit     RIGHT DRAG  Height / Pan     "
-            "SHIFT + RIGHT  Tilt     MIDDLE  Pan     WHEEL  Zoom");
-        QFont font = painter.font();
-        font.setPointSizeF(std::max(7.0, font.pointSizeF() - 1.0));
-        painter.setFont(font);
-        const QFontMetrics metrics(font);
-        const int horizontalPadding = 12;
-        const int verticalPadding = 7;
-        const QSize textSize = metrics.size(Qt::TextSingleLine, help);
-        const QRect panel(10, height() - textSize.height() -
-                                  verticalPadding * 2 - 10,
-                          textSize.width() + horizontalPadding * 2,
-                          textSize.height() + verticalPadding * 2);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(18, 20, 24, 190));
-        painter.drawRoundedRect(panel, 6, 6);
-        painter.setPen(QColor(255, 255, 255, 235));
-        painter.drawText(panel.adjusted(horizontalPadding, verticalPadding,
-                                        -horizontalPadding, -verticalPadding),
-                         Qt::AlignVCenter | Qt::AlignLeft, help);
+        // No on-preview help panel: keep the overlay visually transparent.
+        // The near-transparent fill above is retained for reliable mouse hit-testing.
     }
 
     void mousePressEvent(QMouseEvent *event) override
