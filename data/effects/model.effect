@@ -243,16 +243,18 @@ float4 PSModel(ModelOutput v) : TARGET {
     // the camera moves. Normals above are transformed into view space, so
     // transform the world-space ray vector by the exact same camera rotations.
     float3 light_view = float3(light_x, light_y, light_z);
-    float lightCox = sin(camera_orbit_x);
-    float lightCoxc = cos(camera_orbit_x);
-    light_view = float3(light_view.x,
-                        light_view.y * lightCoxc - light_view.z * lightCox,
-                        light_view.y * lightCox + light_view.z * lightCoxc);
+    // Keep the light in the same camera-space transform order as the
+    // model normals: global Y orbit first, then camera pitch around X.
     float lightCoy = sin(camera_orbit_y);
     float lightCoyc = cos(camera_orbit_y);
     light_view = float3(light_view.x * lightCoyc + light_view.z * lightCoy,
                         light_view.y,
                         -light_view.x * lightCoy + light_view.z * lightCoyc);
+    float lightCox = sin(camera_orbit_x);
+    float lightCoxc = cos(camera_orbit_x);
+    light_view = float3(light_view.x,
+                        light_view.y * lightCoxc - light_view.z * lightCox,
+                        light_view.y * lightCox + light_view.z * lightCoxc);
     float lightTiltSin = sin(camera_tilt);
     float lightTiltCos = cos(camera_tilt);
     light_view = float3(light_view.x,
