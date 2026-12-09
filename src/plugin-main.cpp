@@ -772,6 +772,8 @@ protected:
         if (active_button_ == Qt::LeftButton) {
             drag_orientation_ = {source_->orientation.w, source_->orientation.x,
                                  source_->orientation.y, source_->orientation.z};
+            drag_yaw_ = 0.0;
+            drag_pitch_ = 0.0;
         }
         begin_slider_edit(source_->source_name);
         setCursor(Qt::ClosedHandCursor);
@@ -803,18 +805,26 @@ protected:
             // pitches around the fixed horizontal axis. There is no trackball
             // roll, damping, or post-release animation.
             constexpr double radiansPerPixel = 0.0065;
-            const double yawHalf = -delta.x() * radiansPerPixel * 0.5;
-            const double pitchHalf = delta.y() * radiansPerPixel * 0.5;
+            constexpr double maxPitch = 1.5533430342749532; // 89 degrees
+            drag_yaw_ += delta.x() * radiansPerPixel;
+            drag_pitch_ = std::clamp(
+                drag_pitch_ + delta.y() * radiansPerPixel, -maxPitch, maxPitch);
+
+            // Rebuild the drag rotation from the gesture's accumulated yaw
+            // and pitch instead of composing tiny per-event rotations. This
+            // keeps both axes independent and prevents order-dependent drift.
+            const double yawHalf = -drag_yaw_ * 0.5;
+            const double pitchHalf = drag_pitch_ * 0.5;
             const Quaternion yawStep{
                 std::cos(yawHalf), 0.0, std::sin(yawHalf), 0.0};
             const Quaternion pitchStep{
                 std::cos(pitchHalf), std::sin(pitchHalf), 0.0, 0.0};
-            const Quaternion step = normalized(multiply(pitchStep, yawStep));
-            drag_orientation_ = normalized(multiply(step, drag_orientation_));
-            applyValues({{"orientation_w", drag_orientation_.w},
-                         {"orientation_x", drag_orientation_.x},
-                         {"orientation_y", drag_orientation_.y},
-                         {"orientation_z", drag_orientation_.z}});
+            const Quaternion gestureRotation = normalized(multiply(pitchStep, yawStep));
+            const Quaternion result = normalized(multiply(gestureRotation, drag_orientation_));
+            applyValues({{"orientation_w", result.w},
+                         {"orientation_x", result.x},
+                         {"orientation_y", result.y},
+                         {"orientation_z", result.z}});
         } else if (active_button_ == Qt::RightButton) {
             const double panX = std::clamp(
                 static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
@@ -929,6 +939,8 @@ private:
     Qt::MouseButton active_button_ = Qt::NoButton;
     QPoint last_position_;
     Quaternion drag_orientation_{};
+    double drag_yaw_ = 0.0;
+    double drag_pitch_ = 0.0;
 };
 void install_light_direction_overlay(ModelSource *source)
 {
