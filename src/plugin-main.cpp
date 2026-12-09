@@ -695,7 +695,7 @@ protected:
                     -static_cast<double>(source_->width),
                     static_cast<double>(source_->width));
                 const double panY = std::clamp(
-                    static_cast<double>(source_->camera_pan_y) -
+                    static_cast<double>(source_->camera_pan_y) +
                         delta.y() * static_cast<double>(source_->height) / previewHeight,
                     -static_cast<double>(source_->height),
                     static_cast<double>(source_->height));
