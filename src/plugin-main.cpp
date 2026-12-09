@@ -626,64 +626,6 @@ void finish_slider_edit(const std::string &source_name);
 // renders a model itself: every gesture updates the source settings, and OBS
 // redraws the same source through its normal rendering pipeline.
 class CameraInteractionOverlay final : public QWidget {
-    struct Vec3 {
-        double x = 0.0, y = 0.0, z = 0.0;
-    };
-    struct Quaternion {
-        double w = 1.0, x = 0.0, y = 0.0, z = 0.0;
-    };
-
-    static double dot(const Vec3 &a, const Vec3 &b)
-    {
-        return a.x*b.x + a.y*b.y + a.z*b.z;
-    }
-
-    static Vec3 cross(const Vec3 &a, const Vec3 &b)
-    {
-        return {a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x};
-    }
-
-    static Vec3 normalized(const Vec3 &v)
-    {
-        const double length = std::sqrt(dot(v, v));
-        return length > 1e-10 ? Vec3{v.x/length, v.y/length, v.z/length}
-                              : Vec3{0.0, 0.0, 1.0};
-    }
-
-    static Quaternion normalized(const Quaternion &q)
-    {
-        const double length = std::sqrt(q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z);
-        return length > 1e-10
-            ? Quaternion{q.w/length, q.x/length, q.y/length, q.z/length}
-            : Quaternion{};
-    }
-
-    static Quaternion multiply(const Quaternion &a, const Quaternion &b)
-    {
-        return {
-            a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z,
-            a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
-            a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
-            a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w
-        };
-    }
-
-    static Quaternion fromTo(const Vec3 &from, const Vec3 &to)
-    {
-        const double cosine = std::clamp(dot(from, to), -1.0, 1.0);
-        if (cosine < -0.999999) {
-            Vec3 axis = cross(from, {1.0, 0.0, 0.0});
-            if (dot(axis, axis) < 1e-8)
-                axis = cross(from, {0.0, 1.0, 0.0});
-            axis = normalized(axis);
-            return {0.0, axis.x, axis.y, axis.z};
-        }
-
-        const Vec3 axis = cross(from, to);
-        return normalized({1.0 + cosine, axis.x, axis.y, axis.z});
-    }
-
-
 public:
     CameraInteractionOverlay(ModelSource *source, QWidget *preview, QWidget *dialog)
         : QWidget(dialog), source_(source), preview_(preview)
@@ -2103,8 +2045,10 @@ bool reset_camera_view_clicked(obs_properties_t *, obs_property_t *, void *priv)
 
     begin_slider_edit(data->source_name);
     obs_data_t *settings = obs_source_get_settings(data->source);
-    if (!settings)
+    if (!settings) {
+        finish_slider_edit(data->source_name);
         return false;
+    }
 
     // Restore the source's initial model orientation and camera framing.
     obs_data_set_double(settings, "orientation_w", 0.0);
