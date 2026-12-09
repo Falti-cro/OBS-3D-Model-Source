@@ -514,8 +514,8 @@ protected:
             else { const double nx = x * cs - y * sn; y = x * sn + y * cs; x = nx; }
         };
         rotate_vector_by_quaternion(x, y, z, source_->orientation);
-        rotate(source_->camera_orbit_x * radians, 0);
         rotate(source_->camera_orbit_y * radians, 1);
+        rotate(source_->camera_orbit_x * radians, 0);
         rotate(source_->camera_tilt * radians, 0);
         y -= source_->camera_height;
         x *= source_->camera_zoom;
@@ -549,8 +549,8 @@ protected:
                 else { const double nx = vx * cs - vy * sn; vy = vx * sn + vy * cs; vx = nx; }
             };
             rotate_vector_by_quaternion(x, y, z, source_->orientation);
-            rotate(source_->camera_orbit_x * radians, 0);
             rotate(source_->camera_orbit_y * radians, 1);
+            rotate(source_->camera_orbit_x * radians, 0);
             rotate(source_->camera_tilt * radians, 0);
             vy -= source_->camera_height;
             vx *= source_->camera_zoom;
@@ -695,12 +695,12 @@ protected:
             const double cp = std::cos(pitch), sp = std::sin(pitch);
             const double cy = std::cos(yaw), syaw = std::sin(yaw);
             const double ct = std::cos(tilt), st = std::sin(tilt);
-            double ny = py * cp - pz * sp;
-            pz = py * sp + pz * cp;
-            py = ny;
             const double nx = px * cy + pz * syaw;
             pz = -px * syaw + pz * cy;
             px = nx;
+            double ny = py * cp - pz * sp;
+            pz = py * sp + pz * cp;
+            py = ny;
             ny = py * ct - pz * st;
             pz = py * st + pz * ct;
             py = ny - source_->camera_height;
@@ -2612,8 +2612,8 @@ void log_lighting_normal_diagnostics(ModelSource *data)
     float lx = data->light_direction[0];
     float ly = data->light_direction[1];
     float lz = data->light_direction[2];
-    rotate_axis(lx, ly, lz, data->camera_orbit_x * radians, 0);
     rotate_axis(lx, ly, lz, data->camera_orbit_y * radians, 1);
+    rotate_axis(lx, ly, lz, data->camera_orbit_x * radians, 0);
     rotate_axis(lx, ly, lz, data->camera_tilt * radians, 0);
     const float light_length = std::sqrt(lx * lx + ly * ly + lz * lz);
     if (light_length > 1.0e-6f) { lx = -lx / light_length; ly = -ly / light_length; lz = -lz / light_length; }
@@ -2628,8 +2628,8 @@ void log_lighting_normal_diagnostics(ModelSource *data)
         float ny = source[1] / std::max(std::abs(data->scale[1]), 0.0001f);
         float nz = source[2] / std::max(std::abs(data->scale[2]), 0.0001f);
         rotate_vector_by_quaternion(nx, ny, nz, data->orientation);
-        rotate_axis(nx, ny, nz, data->camera_orbit_x * radians, 0);
         rotate_axis(nx, ny, nz, data->camera_orbit_y * radians, 1);
+        rotate_axis(nx, ny, nz, data->camera_orbit_x * radians, 0);
         rotate_axis(nx, ny, nz, data->camera_tilt * radians, 0);
         const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
         if (nl < 1.0e-6f) { ++zero_normals; continue; }
@@ -2767,8 +2767,8 @@ void source_render(void *opaque, gs_effect_t *)
         else if (axis == 1) { const float nx = plx * cs + plz * sn; plz = -plx * sn + plz * cs; plx = nx; }
         else { const float nx = plx * cs - ply * sn; ply = plx * sn + ply * cs; plx = nx; }
     };
-    rotate_camera_axis(data->camera_orbit_x * point_radians, 0);
     rotate_camera_axis(data->camera_orbit_y * point_radians, 1);
+    rotate_camera_axis(data->camera_orbit_x * point_radians, 0);
     rotate_camera_axis(data->camera_tilt * point_radians, 0);
     ply -= data->camera_height;
     plx *= data->camera_zoom; ply *= data->camera_zoom;
