@@ -239,12 +239,11 @@ float4 PSModel(ModelOutput v) : TARGET {
         N = normalize(T * tn.x + B * tn.y + N * tn.z);
     }
     float3 V = normalize(float3(0.0, 0.0, 1.0));
-    // Light direction is defined in world space and must remain fixed when
-    // the camera moves. Normals above are transformed into view space, so
-    // transform the world-space ray vector by the exact same camera rotations.
+    // The light belongs to the virtual object frame. Apply the same orbit
+    // and pitch as the model normals so the light/model relationship remains
+    // consistent while the user moves the camera around the object.
     float3 light_view = float3(light_x, light_y, light_z);
-    // Keep the light in the same camera-space transform order as the
-    // model normals: global Y orbit first, then camera pitch around X.
+    // Match the normal transform order: global Y orbit, then pitch around X.
     float lightCoy = sin(camera_orbit_y);
     float lightCoyc = cos(camera_orbit_y);
     light_view = float3(light_view.x * lightCoyc + light_view.z * lightCoy,
@@ -262,7 +261,7 @@ float4 PSModel(ModelOutput v) : TARGET {
                         light_view.y * lightTiltSin + light_view.z * lightTiltCos);
     float light_length = length(light_view);
     // UI/Gizmo vector is the direction travelled by rays; shading uses
-    // the opposite vector, from the surface toward the fixed world-space light.
+    // the opposite vector, from the surface toward the light attached to the virtual object.
     float3 L = light_length > 0.0001
         ? -light_view / light_length
         : normalize(float3(0.4, -0.7, 0.6));
