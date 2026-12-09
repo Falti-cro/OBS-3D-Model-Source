@@ -140,6 +140,12 @@ static constexpr double kLightPi = 3.14159265358979323846;
 static void light_angles_from_xyz(double x, double y, double z,
                                   double &azimuth, double &elevation)
 {
+    // The UI describes the direction FROM WHICH light arrives (toward the
+    // light source). The renderer's legacy XYZ vector describes ray travel,
+    // so convert from its opposite when deriving the user-facing angles.
+    x = -x;
+    y = -y;
+    z = -z;
     const double length = std::sqrt(x*x + y*y + z*z);
     if (length < 1.0e-8) {
         azimuth = 0.0;
@@ -152,17 +158,28 @@ static void light_angles_from_xyz(double x, double y, double z,
 
 static void ensure_light_angles(obs_data_t *settings)
 {
-    if (obs_data_has_user_value(settings, "light_azimuth") &&
-        obs_data_has_user_value(settings, "light_elevation"))
+    // Version 2 changes the UI convention from ray-travel direction to the
+    // intuitive direction toward the light source. Migrate saved v1 angles
+    // once, preserving the exact existing lighting vector.
+    const int angleVersion = static_cast<int>(
+        obs_data_get_int(settings, "light_direction_angles_version"));
+    if (angleVersion >= 2)
         return;
 
     double azimuth = 0.0, elevation = 0.0;
-    light_angles_from_xyz(obs_data_get_double(settings, "light_x"),
-                          obs_data_get_double(settings, "light_y"),
-                          obs_data_get_double(settings, "light_z"),
-                          azimuth, elevation);
+    if (obs_data_has_user_value(settings, "light_azimuth") &&
+        obs_data_has_user_value(settings, "light_elevation")) {
+        azimuth = std::remainder(obs_data_get_double(settings, "light_azimuth") + 180.0, 360.0);
+        elevation = -obs_data_get_double(settings, "light_elevation");
+    } else {
+        light_angles_from_xyz(obs_data_get_double(settings, "light_x"),
+                              obs_data_get_double(settings, "light_y"),
+                              obs_data_get_double(settings, "light_z"),
+                              azimuth, elevation);
+    }
     obs_data_set_double(settings, "light_azimuth", azimuth);
     obs_data_set_double(settings, "light_elevation", elevation);
+    obs_data_set_int(settings, "light_direction_angles_version", 2);
 }
 
 static void set_light_angles_from_xyz(obs_data_t *settings,
@@ -172,6 +189,7 @@ static void set_light_angles_from_xyz(obs_data_t *settings,
     light_angles_from_xyz(x, y, z, azimuth, elevation);
     obs_data_set_double(settings, "light_azimuth", azimuth);
     obs_data_set_double(settings, "light_elevation", elevation);
+    obs_data_set_int(settings, "light_direction_angles_version", 2);
 }
 
 static void light_direction_from_settings(obs_data_t *settings, float direction[3])
@@ -181,9 +199,11 @@ static void light_direction_from_settings(obs_data_t *settings, float direction[
     const double elevation = std::clamp(obs_data_get_double(settings, "light_elevation"),
                                         -90.0, 90.0) * kLightPi / 180.0;
     const double horizontal = std::cos(elevation);
-    direction[0] = static_cast<float>(std::sin(azimuth) * horizontal);
-    direction[1] = static_cast<float>(std::sin(elevation));
-    direction[2] = static_cast<float>(std::cos(azimuth) * horizontal);
+    // Convert intuitive source direction back to the renderer's established
+    // light-ray direction. The shader continues to use its original convention.
+    direction[0] = static_cast<float>(-std::sin(azimuth) * horizontal);
+    direction[1] = static_cast<float>(-std::sin(elevation));
+    direction[2] = static_cast<float>(-std::cos(azimuth) * horizontal);
 }
 
 struct ModelSource {
@@ -431,8 +451,11 @@ protected:
         // arc replace the unrelated XYZ axis tripod. The live light vector
         // remains the golden pointer, so the widget always shows the actual
         // direction used by the renderer.
-        V3 ray=norm({source_->light_direction[0],source_->light_direction[1],source_->light_direction[2]});
-        if(std::sqrt(dot(ray,ray))<0.5) ray=norm({-0.4,0.7,0.4});
+        // The gizmo points toward the light source, opposite to the
+        // direction in which the shader's light rays travel.
+        V3 ray=norm({-source_->light_direction[0],-source_->light_direction[1],
+                     -source_->light_direction[2]});
+        if(std::sqrt(dot(ray,ray))<0.5) ray=norm({0.4,-0.7,-0.4});
         V3 horizontal=norm({ray.x,0.0,ray.z});
         if(std::sqrt(dot(horizontal,horizontal))<0.5) horizontal={0.0,0.0,1.0};
 
@@ -712,11 +735,16 @@ protected:
 
             // The OBSQTDisplay also contains letterboxing. Only begin a
             // camera gesture when the pointer is over the actual fitted model image.
-            if (!getPreviewImageRect().contains(mouse->position()))
+            // Use screen coordinates and explicitly map them into this
+            // source's Properties preview. Native OBS display surfaces can
+            // report event-local coordinates differently from ordinary widgets.
+            const QPointF localPosition = preview_->mapFromGlobal(
+                mouse->globalPosition().toPoint());
+            if (!getPreviewImageRect().contains(localPosition))
                 return QObject::eventFilter(watched, event);
 
             active_button_ = mouse->button();
-            last_position_ = mouse->position().toPoint();
+            last_position_ = localPosition.toPoint();
             begin_slider_edit(source_->source_name);
             preview_->grabMouse();
             return true;
@@ -727,7 +755,8 @@ protected:
                 return QObject::eventFilter(watched, event);
 
             auto *mouse = static_cast<QMouseEvent *>(event);
-            const QPoint current = mouse->position().toPoint();
+            const QPoint current = preview_->mapFromGlobal(
+                mouse->globalPosition().toPoint());
             const QPoint delta = current - last_position_;
             last_position_ = current;
             if (delta.isNull())
@@ -784,7 +813,9 @@ protected:
 
         if (event->type() == QEvent::Wheel) {
             auto *wheel = static_cast<QWheelEvent *>(event);
-            if (!getPreviewImageRect().contains(wheel->position()) ||
+            const QPointF localPosition = preview_->mapFromGlobal(
+                wheel->globalPosition().toPoint());
+            if (!getPreviewImageRect().contains(localPosition) ||
                 wheel->angleDelta().y() == 0)
                 return QObject::eventFilter(watched, event);
             begin_slider_edit(source_->source_name);
