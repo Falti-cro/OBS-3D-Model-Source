@@ -745,6 +745,7 @@ protected:
                 return QObject::eventFilter(watched, event);
 
             active_button_ = mouse->button();
+            last_widget_position_ = localPosition;
             last_image_position_ = mapToImageCoordinates(localPosition);
             begin_slider_edit(source_->source_name);
             preview_->grabMouse();
@@ -756,14 +757,20 @@ protected:
                 return QObject::eventFilter(watched, event);
 
             auto *mouse = static_cast<QMouseEvent *>(event);
-            // Convert every movement into model-image pixels. The Properties
-            // dialog and OBSQTDisplay dimensions no longer participate in the
-            // camera math after this conversion.
+            // Keep orbit sensitivity in OBSQTDisplay widget pixels. The
+            // model's rendered size and the source render-target resolution
+            // must not change the number of degrees per mouse pixel.
+            const QPointF currentWidgetPosition = mouse->position();
+            const QPointF widgetDelta = currentWidgetPosition - last_widget_position_;
+            last_widget_position_ = currentWidgetPosition;
+
+            // Pan remains expressed in model-image pixels.
             const QPointF currentImagePosition =
-                mapToImageCoordinates(mouse->position());
-            const QPointF delta = currentImagePosition - last_image_position_;
+                mapToImageCoordinates(currentWidgetPosition);
+            const QPointF imageDelta = currentImagePosition - last_image_position_;
             last_image_position_ = currentImagePosition;
-            if (qFuzzyIsNull(delta.x()) && qFuzzyIsNull(delta.y()))
+
+            if (qFuzzyIsNull(widgetDelta.x()) && qFuzzyIsNull(widgetDelta.y()))
                 return true;
 
             const double imageWidth = static_cast<double>(
@@ -772,27 +779,29 @@ protected:
                 std::max<uint32_t>(1u, source_->height));
 
             if (active_button_ == Qt::LeftButton) {
-                const double yawDegreesPerImagePixel = 360.0 / (0.45 * imageWidth);
-                const double pitchDegreesPerImagePixel = 170.0 / (0.375 * imageHeight);
+                const double yawDegreesPerPixel =
+                    180.0 / (0.45 * std::max(1, preview_->width()));
+                const double pitchDegreesPerPixel =
+                    85.0 / (0.375 * std::max(1, preview_->height()));
                 constexpr double maxPitch = 85.0;
                 const double pitch = std::clamp(
                     static_cast<double>(source_->camera_orbit_x) +
-                        delta.y() * pitchDegreesPerImagePixel,
+                        widgetDelta.y() * pitchDegreesPerPixel,
                     -maxPitch, maxPitch);
                 const double yaw = std::remainder(
                     static_cast<double>(source_->camera_orbit_y) -
-                        delta.x() * yawDegreesPerImagePixel,
+                        widgetDelta.x() * yawDegreesPerPixel,
                     360.0);
                 applyValues({{"camera_orbit_x", pitch},
                              {"camera_orbit_y", yaw}});
             } else if (active_button_ == Qt::RightButton ||
                        active_button_ == Qt::MiddleButton) {
-                // Pan values are also expressed directly in model-image pixels.
+                // Pan values are expressed directly in model-image pixels.
                 const double panX = std::clamp(
-                    static_cast<double>(source_->camera_pan_x) + delta.x(),
+                    static_cast<double>(source_->camera_pan_x) + imageDelta.x(),
                     -imageWidth, imageWidth);
                 const double panY = std::clamp(
-                    static_cast<double>(source_->camera_pan_y) + delta.y(),
+                    static_cast<double>(source_->camera_pan_y) + imageDelta.y(),
                     -imageHeight, imageHeight);
                 applyValues({{"camera_pan_x", panX}, {"camera_pan_y", panY}});
             }
@@ -888,6 +897,7 @@ private:
     ModelSource *source_ = nullptr;
     QPointer<QWidget> preview_;
     Qt::MouseButton active_button_ = Qt::NoButton;
+    QPointF last_widget_position_;
     QPointF last_image_position_;
 };
 
