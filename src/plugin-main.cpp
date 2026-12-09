@@ -665,9 +665,6 @@ protected:
             if (delta.isNull())
                 return true;
 
-            constexpr double movementSensitivity = 0.75;
-            constexpr double tiltSensitivity = 0.35;
-
             if (active_button_ == Qt::LeftButton) {
                 const double previewWidth = std::max(1, preview_->width());
                 const double previewHeight = std::max(1, preview_->height());
@@ -684,31 +681,24 @@ protected:
                     360.0);
                 applyValues({{"camera_orbit_x", pitch},
                              {"camera_orbit_y", yaw}});
-            } else if (active_button_ == Qt::RightButton) {
+            } else if (active_button_ == Qt::RightButton ||
+                       active_button_ == Qt::MiddleButton) {
+                // Mouse movement is measured in preview pixels, while Pan X/Y
+                // are stored in the fixed render-target pixel coordinate space.
+                // This makes the same relative drag produce the same relative
+                // image displacement at every preview size.
+                const double previewWidth = std::max(1, preview_->width());
+                const double previewHeight = std::max(1, preview_->height());
                 const double panX = std::clamp(
-                    static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
-                    -500.0, 500.0);
-                if (mouse->modifiers() & Qt::ShiftModifier) {
-                    const double tilt = std::clamp(
-                        static_cast<double>(source_->camera_tilt) -
-                            delta.y() * tiltSensitivity,
-                        -90.0, 90.0);
-                    applyValues({{"camera_pan_x", panX}, {"camera_tilt", tilt}});
-                } else {
-                    const double cameraHeight = std::clamp(
-                        static_cast<double>(source_->camera_height) -
-                            delta.y() * movementSensitivity,
-                        -500.0, 500.0);
-                    applyValues({{"camera_pan_x", panX},
-                                 {"camera_height", cameraHeight}});
-                }
-            } else if (active_button_ == Qt::MiddleButton) {
-                const double panX = std::clamp(
-                    static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
-                    -500.0, 500.0);
+                    static_cast<double>(source_->camera_pan_x) +
+                        delta.x() * static_cast<double>(source_->width) / previewWidth,
+                    -static_cast<double>(source_->width),
+                    static_cast<double>(source_->width));
                 const double panY = std::clamp(
-                    static_cast<double>(source_->camera_pan_y) - delta.y() * movementSensitivity,
-                    -500.0, 500.0);
+                    static_cast<double>(source_->camera_pan_y) -
+                        delta.y() * static_cast<double>(source_->height) / previewHeight,
+                    -static_cast<double>(source_->height),
+                    static_cast<double>(source_->height));
                 applyValues({{"camera_pan_x", panX}, {"camera_pan_y", panY}});
             }
             return true;
@@ -2883,8 +2873,8 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(camera, "camera_height", "Camera Height", -500.0, 500.0, 1.0);
     obs_properties_add_float_slider(camera, "camera_tilt", "Camera Tilt (degrees)", -90.0, 90.0, 0.5);
     obs_properties_add_float_slider(camera, "camera_fov", "Field of View (°)", 20.0, 100.0, 0.1);
-    obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
-    obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
+    obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -1920.0, 1920.0, 1.0);
+    obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -1080.0, 1080.0, 1.0);
     obs_properties_add_group(props, "camera_section", "Camera", OBS_GROUP_NORMAL, camera);
 
     obs_properties_t *guides = obs_properties_create();
