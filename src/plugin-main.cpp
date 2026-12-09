@@ -2188,7 +2188,31 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     }
     const bool rotation_controls_versioned =
         obs_data_has_user_value(settings, "rotation_controls_version");
-    data->orientation = quaternion_from_settings(settings, data->rotation);
+    const char *legacy_rotation_keys[] = {"rotation_x", "rotation_y", "rotation_z"};
+    const char *saved_orientation_keys[] = {
+        "orientation_w", "orientation_x", "orientation_y", "orientation_z"
+    };
+    bool has_legacy_rotation = false;
+    bool has_saved_orientation = true;
+    for (const char *key : legacy_rotation_keys)
+        has_legacy_rotation = has_legacy_rotation || obs_data_has_user_value(settings, key);
+    for (const char *key : saved_orientation_keys)
+        has_saved_orientation = has_saved_orientation && obs_data_has_user_value(settings, key);
+
+    if (has_saved_orientation) {
+        data->orientation = quaternion_from_settings(settings, data->rotation);
+    } else if (has_legacy_rotation) {
+        data->orientation = quaternion_from_euler_degrees(data->rotation);
+    } else {
+        // Fresh source: use the default 180-degree X orientation, even though
+        // these quaternion values are defaults rather than saved user values.
+        data->orientation = normalize_quaternion({
+            obs_data_get_double(settings, "orientation_w"),
+            obs_data_get_double(settings, "orientation_x"),
+            obs_data_get_double(settings, "orientation_y"),
+            obs_data_get_double(settings, "orientation_z")
+        });
+    }
     if (!rotation_controls_versioned) {
         // Older profiles stored absolute Euler angles. Preserve that pose in
         // the quaternion, then start the new relative-axis controls at zero.
@@ -3091,7 +3115,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "position_x", 0.0);
     obs_data_set_default_double(settings, "position_y", 0.0);
     obs_data_set_default_double(settings, "position_z", 0.0);
-    obs_data_set_default_double(settings, "rotation_x", 180.0);
+    obs_data_set_default_double(settings, "rotation_x", 0.0);
     obs_data_set_default_double(settings, "rotation_y", 0.0);
     obs_data_set_default_double(settings, "rotation_z", 0.0);
     obs_data_set_default_int(settings, "rotation_controls_version", 2);
