@@ -8,9 +8,7 @@ uniform float scale_z;
 uniform float position_x;
 uniform float position_y;
 uniform float position_z;
-uniform float rotation_x;
-uniform float rotation_y;
-uniform float rotation_z;
+uniform float4 model_orientation;
 uniform float camera_orbit_x;
 uniform float camera_orbit_y;
 uniform float camera_zoom;
@@ -94,24 +92,23 @@ ScreenInput VSDefault(ScreenInput v) {
     o.uv = v.uv;
     return o;
 }
+float3 RotateByQuaternion(float3 value, float4 orientation)
+{
+    // orientation is stored as (w, x, y, z). This rotates vectors without
+    // Euler-angle decomposition and therefore has no gimbal singularity.
+    float3 q = orientation.yzw;
+    float3 t = 2.0 * cross(q, value);
+    return value + orientation.x * t + cross(q, t);
+}
+
 ModelOutput VSModel(VertexInput v) {
     ModelOutput o;
 
     // Scale around the model origin.
     float3 p = v.pos.xyz * float3(scale_x, scale_y, scale_z);
 
-    // Apply Euler rotations in X -> Y -> Z order. Rotation uniforms are radians.
-    float sx = sin(rotation_x);
-    float cx = cos(rotation_x);
-    p = float3(p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx);
-
-    float sy = sin(rotation_y);
-    float cy = cos(rotation_y);
-    p = float3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
-
-    float sz = sin(rotation_z);
-    float cz = cos(rotation_z);
-    p = float3(p.x * cz - p.y * sz, p.x * sz + p.y * cz, p.z);
+    // Apply the persistent quaternion orientation (no Euler singularity).
+    p = RotateByQuaternion(p, model_orientation);
 
     // Camera orbit is applied after the model's own rotation. The model stays
     // centered while the view direction changes.
@@ -149,9 +146,7 @@ ModelOutput VSModel(VertexInput v) {
     // Rotate normals as well, so lighting follows the transformed model.
     // Correct inverse-transpose handling for non-uniform object scale.
     float3 n = v.normal / max(float3(scale_x, scale_y, scale_z), float3(0.0001, 0.0001, 0.0001));
-    n = float3(n.x, n.y * cx - n.z * sx, n.y * sx + n.z * cx);
-    n = float3(n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy);
-    n = float3(n.x * cz - n.y * sz, n.x * sz + n.y * cz, n.z);
+    n = RotateByQuaternion(n, model_orientation);
     n = float3(n.x, n.y * coxc - n.z * cox, n.y * cox + n.z * coxc);
     n = float3(n.x * coyc + n.z * coy, n.y, -n.x * coy + n.z * coyc);
     n = float3(n.x, n.y * ct - n.z * st, n.y * st + n.z * ct);
