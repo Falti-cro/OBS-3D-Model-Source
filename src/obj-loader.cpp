@@ -203,6 +203,20 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
         }
     }
 
+    blog(LOG_INFO, "\n[3D Model Source] MTL MATERIAL SUMMARY\n  File: %s\n  Materials parsed: %zu\n  Texture maps parsed: %zu",
+         file.string().c_str(), parsed_materials, parsed_maps);
+    for (const auto &m : mesh.materials) {
+        blog(LOG_INFO, "\n[3D Model Source] MTL MATERIAL VALUES\n  Name: %s\n  Ka present: %s value=(%.3f, %.3f, %.3f)\n  Kd=(%.3f, %.3f, %.3f)\n  Ks present: %s value=(%.3f, %.3f, %.3f)\n  Ns present: %s value=%.2f\n  Pm=%.3f\n  Pr present: %s value=%.3f\n  illum=%d\n  Opacity=%.3f",
+             m.name.c_str(), m.has_ambient ? "yes" : "no",
+             m.ambient[0], m.ambient[1], m.ambient[2],
+             m.diffuse[0], m.diffuse[1], m.diffuse[2],
+             m.has_specular ? "yes" : "no",
+             m.specular[0], m.specular[1], m.specular[2],
+             m.has_shininess ? "yes" : "no", m.shininess,
+             m.metallic, m.has_roughness ? "yes" : "no",
+             m.roughness, m.illumination_model, m.opacity);
+    }
+
 }
 }
 
