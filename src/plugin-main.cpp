@@ -666,8 +666,9 @@ protected:
                 return true;
 
             if (active_button_ == Qt::LeftButton) {
-                const double previewWidth = std::max(1, preview_->width());
-                const double previewHeight = std::max(1, preview_->height());
+                const auto previewImageSize = getPreviewImageSize();
+                const double previewWidth = previewImageSize.first;
+                const double previewHeight = previewImageSize.second;
                 const double yawDegreesPerPixel = 360.0 / (0.45 * previewWidth);
                 const double pitchDegreesPerPixel = 170.0 / (0.375 * previewHeight);
                 constexpr double maxPitch = 85.0;
@@ -687,8 +688,9 @@ protected:
                 // are stored in the fixed render-target pixel coordinate space.
                 // This makes the same relative drag produce the same relative
                 // image displacement at every preview size.
-                const double previewWidth = std::max(1, preview_->width());
-                const double previewHeight = std::max(1, preview_->height());
+                const auto previewImageSize = getPreviewImageSize();
+                const double previewWidth = previewImageSize.first;
+                const double previewHeight = previewImageSize.second;
                 const double panX = std::clamp(
                     static_cast<double>(source_->camera_pan_x) +
                         delta.x() * static_cast<double>(source_->width) / previewWidth,
@@ -751,6 +753,22 @@ private:
         if (preview_ && QWidget::mouseGrabber() == preview_)
             preview_->releaseMouse();
         finish_slider_edit(sourceName);
+    }
+
+    std::pair<double, double> getPreviewImageSize() const
+    {
+        // OBSQTDisplay may be wider or taller than the actual image.
+        // Scale gestures against the aspect-fitted image rectangle, not the
+        // full display widget (which can include letterboxing).
+        const double widgetWidth = std::max(1, preview_ ? preview_->width() : 1);
+        const double widgetHeight = std::max(1, preview_ ? preview_->height() : 1);
+        const double renderWidth = std::max(1, source_ ? source_->width : 1);
+        const double renderHeight = std::max(1, source_ ? source_->height : 1);
+        const double renderAspect = renderWidth / renderHeight;
+        const double widgetAspect = widgetWidth / widgetHeight;
+        if (widgetAspect > renderAspect)
+            return {widgetHeight * renderAspect, widgetHeight};
+        return {widgetWidth, widgetWidth / renderAspect};
     }
 
     ModelSource *source_ = nullptr;
