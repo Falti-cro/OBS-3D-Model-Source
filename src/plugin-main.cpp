@@ -166,16 +166,16 @@ struct ModelSource {
     float camera_fov = 53.13f;
     float camera_pan_x = 0.0f;
     float camera_pan_y = 0.0f;
-    float light_direction[3] = {-0.4f, 0.7f, 0.4f};
-    float light_intensity = 2.7f;
+    float light_direction[3] = {0.4f, -0.7f, -0.6f};
+    float light_intensity = 4.0f;
     bool point_light_enabled = false;
     float point_light_position[3] = {0.0f, 2.0f, 0.0f};
     float point_light_intensity = 4.0f;
     float point_light_attenuation = 0.0005f;
     uint32_t point_light_color = 0xFFC040;
-    float ambient_intensity = 0.4f;
-    float specular_intensity = 1.0f;
-    bool force_lighting = false;
+    float ambient_intensity = 0.9f;
+    float specular_intensity = 2.0f;
+    bool force_lighting = true;
     bool render_attempt_logged = false;
     bool render_success_logged = false;
     bool render_blocked_logged = false;
@@ -1981,10 +1981,13 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "camera_fov", 53.13);
         obs_data_set_double(settings, "camera_pan_x", 0.0);
         obs_data_set_double(settings, "camera_pan_y", 0.0);
-        obs_data_set_double(settings, "light_x", -0.4);
-        obs_data_set_double(settings, "light_y", 0.7);
-        obs_data_set_double(settings, "light_z", 0.4);
-        obs_data_set_double(settings, "light_intensity", 2.7);
+        // The shader negates this ray-travel vector to obtain the direction
+        // from the surface toward the light. Negative Z therefore lights the
+        // camera-facing (+Z) side of the model at the default camera angle.
+        obs_data_set_double(settings, "light_x", 0.4);
+        obs_data_set_double(settings, "light_y", -0.7);
+        obs_data_set_double(settings, "light_z", -0.6);
+        obs_data_set_double(settings, "light_intensity", 4.0);
         obs_data_set_bool(settings, "point_light_enabled", false);
         obs_data_set_double(settings, "point_light_x", 0.0);
         obs_data_set_double(settings, "point_light_y", 2.0);
@@ -1992,9 +1995,10 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "point_light_intensity", 4.0);
         obs_data_set_double(settings, "point_light_attenuation", 0.0005);
         obs_data_set_int(settings, "point_light_color", 0xFFC040);
-        obs_data_set_double(settings, "ambient_intensity", 0.4);
-        obs_data_set_double(settings, "specular_intensity", 1.0);
-        obs_data_set_bool(settings, "force_lighting", false);
+        obs_data_set_double(settings, "ambient_intensity", 0.9);
+        obs_data_set_double(settings, "specular_intensity", 2.0);
+        // Do not let an MTL illum=0 flag silently disable the main light.
+        obs_data_set_bool(settings, "force_lighting", true);
         obs_data_set_bool(settings, "guide_axis_x", false);
         obs_data_set_bool(settings, "guide_axis_y", false);
         obs_data_set_bool(settings, "guide_axis_z", false);
@@ -2471,8 +2475,11 @@ void source_render(void *opaque, gs_effect_t *)
                 uint64_t nonzero_alpha = 0;
                 uint64_t nonzero_rgb = 0;
                 uint64_t sum_r = 0, sum_g = 0, sum_b = 0;
+                uint64_t object_sum_r = 0, object_sum_g = 0, object_sum_b = 0;
                 uint8_t min_r = 255, min_g = 255, min_b = 255;
                 uint8_t max_r = 0, max_g = 0, max_b = 0;
+                uint8_t object_min_r = 255, object_min_g = 255, object_min_b = 255;
+                uint8_t object_max_r = 0, object_max_g = 0, object_max_b = 0;
                 uint32_t min_x = data->width, min_y = data->height;
                 uint32_t max_x = 0, max_y = 0;
                 for (uint32_t y = 0; y < data->height; ++y) {
@@ -2485,6 +2492,13 @@ void source_render(void *opaque, gs_effect_t *)
                         max_r = std::max(max_r, px[0]); max_g = std::max(max_g, px[1]); max_b = std::max(max_b, px[2]);
                         if (px[3]) {
                             ++nonzero_alpha;
+                            object_sum_r += px[0]; object_sum_g += px[1]; object_sum_b += px[2];
+                            object_min_r = std::min(object_min_r, px[0]);
+                            object_min_g = std::min(object_min_g, px[1]);
+                            object_min_b = std::min(object_min_b, px[2]);
+                            object_max_r = std::max(object_max_r, px[0]);
+                            object_max_g = std::max(object_max_g, px[1]);
+                            object_max_b = std::max(object_max_b, px[2]);
                             min_x = std::min(min_x, x);
                             min_y = std::min(min_y, y);
                             max_x = std::max(max_x, x);
@@ -2494,7 +2508,7 @@ void source_render(void *opaque, gs_effect_t *)
                 }
                 gs_stagesurface_unmap(data->readback);
                 const uint64_t pixel_count = static_cast<uint64_t>(data->width) * data->height;
-                blog(LOG_INFO, "\n[3D Model Source] GPU RENDER-TARGET PIXEL DIAGNOSTICS\n  Target: %ux%u\n  Non-zero alpha pixels: %llu / %llu\n  Non-zero RGB pixels: %llu / %llu\n  RGB min: (%u, %u, %u)\n  RGB max: (%u, %u, %u)\n  RGB average: (%.2f, %.2f, %.2f)\n  Alpha bounds: x=%u..%u y=%u..%u",
+                blog(LOG_INFO, "\n[3D Model Source] GPU RENDER-TARGET PIXEL DIAGNOSTICS\n  Target: %ux%u\n  Non-zero alpha pixels: %llu / %llu\n  Non-zero RGB pixels: %llu / %llu\n  RGB min: (%u, %u, %u)\n  RGB max: (%u, %u, %u)\n  Whole-target RGB average: (%.2f, %.2f, %.2f)\n  Visible-object RGB min: (%u, %u, %u)\n  Visible-object RGB max: (%u, %u, %u)\n  Visible-object RGB average: (%.2f, %.2f, %.2f)\n  Visible-object luminance average: %.2f / 255\n  Alpha bounds: x=%u..%u y=%u..%u",
                      data->width, data->height,
                      static_cast<unsigned long long>(nonzero_alpha),
                      static_cast<unsigned long long>(pixel_count),
@@ -2505,6 +2519,16 @@ void source_render(void *opaque, gs_effect_t *)
                      static_cast<double>(sum_r) / pixel_count,
                      static_cast<double>(sum_g) / pixel_count,
                      static_cast<double>(sum_b) / pixel_count,
+                     static_cast<unsigned>(nonzero_alpha ? object_min_r : 0),
+                     static_cast<unsigned>(nonzero_alpha ? object_min_g : 0),
+                     static_cast<unsigned>(nonzero_alpha ? object_min_b : 0),
+                     static_cast<unsigned>(object_max_r),
+                     static_cast<unsigned>(object_max_g),
+                     static_cast<unsigned>(object_max_b),
+                     nonzero_alpha ? static_cast<double>(object_sum_r) / nonzero_alpha : 0.0,
+                     nonzero_alpha ? static_cast<double>(object_sum_g) / nonzero_alpha : 0.0,
+                     nonzero_alpha ? static_cast<double>(object_sum_b) / nonzero_alpha : 0.0,
+                     nonzero_alpha ? (0.2126 * object_sum_r + 0.7152 * object_sum_g + 0.0722 * object_sum_b) / nonzero_alpha : 0.0,
                      nonzero_alpha ? min_x : 0, nonzero_alpha ? max_x : 0,
                      nonzero_alpha ? min_y : 0, nonzero_alpha ? max_y : 0);
                 data->target_readback_logged = true;
@@ -2668,10 +2692,12 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "camera_fov", 53.13);
     obs_data_set_default_double(settings, "camera_pan_x", 0.0);
     obs_data_set_default_double(settings, "camera_pan_y", 0.0);
-    obs_data_set_default_double(settings, "light_x", -0.4);
-    obs_data_set_default_double(settings, "light_y", 0.7);
-    obs_data_set_default_double(settings, "light_z", 0.4);
-    obs_data_set_default_double(settings, "light_intensity", 2.7);
+    // Ray direction points away from the light source. Negative Z places
+    // the default key light in front of the model for the default camera.
+    obs_data_set_default_double(settings, "light_x", 0.4);
+    obs_data_set_default_double(settings, "light_y", -0.7);
+    obs_data_set_default_double(settings, "light_z", -0.6);
+    obs_data_set_default_double(settings, "light_intensity", 4.0);
     obs_data_set_default_bool(settings, "point_light_enabled", false);
     obs_data_set_default_double(settings, "point_light_x", 0.0);
     obs_data_set_default_double(settings, "point_light_y", 2.0);
@@ -2679,9 +2705,9 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "point_light_intensity", 4.0);
     obs_data_set_default_double(settings, "point_light_attenuation", 0.0005);
     obs_data_set_default_int(settings, "point_light_color", 0x40C0FF);
-    obs_data_set_default_double(settings, "ambient_intensity", 0.4);
-    obs_data_set_default_double(settings, "specular_intensity", 1.0);
-    obs_data_set_default_bool(settings, "force_lighting", false);
+    obs_data_set_default_double(settings, "ambient_intensity", 0.9);
+    obs_data_set_default_double(settings, "specular_intensity", 2.0);
+    obs_data_set_default_bool(settings, "force_lighting", true);
     obs_data_set_default_bool(settings, "guide_axis_x", false);
     obs_data_set_default_bool(settings, "guide_axis_y", false);
     obs_data_set_default_bool(settings, "guide_axis_z", false);
