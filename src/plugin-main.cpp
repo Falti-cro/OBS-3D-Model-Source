@@ -666,70 +666,139 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        QPainter painter(this);
-        painter.fillRect(rect(), QColor(0, 0, 0, 1));
-
-        if (!preview_ || !preview_->isVisible())
-            return;
-
-        // Draw an optional world-space floor on the properties preview only.
-        // It is deliberately painted by this dialog overlay, never by source_render,
-        // so it can never appear in the final OBS scene output.
-        if (!source_ || !source_->preview_show_floor || source_->width == 0 || source_->height == 0)
+        if (!preview_ || !preview_->isVisible() || !source_ ||
+            !source_->preview_show_floor || source_->width == 0 ||
+            source_->height == 0 || source_->mesh.vertices.empty() ||
+            width() <= 0 || height() <= 0)
             return;
 
         const double radians = 0.01745329251994329577;
         const double pitch = source_->camera_orbit_x * radians;
         const double yaw = source_->camera_orbit_y * radians;
         const double tilt = source_->camera_tilt * radians;
+        const double cp = std::cos(pitch), sp = std::sin(pitch);
+        const double cy = std::cos(yaw), syaw = std::sin(yaw);
+        const double ct = std::cos(tilt), st = std::sin(tilt);
         const double focal = (static_cast<double>(source_->height) * 0.5) /
             std::max(std::tan(source_->camera_fov * 0.00872664625997), 0.0001);
         const double sx = static_cast<double>(width()) / source_->width;
         const double sy = static_cast<double>(height()) / source_->height;
 
-        auto project_floor = [&](double x, double z, QPointF &screen) {
-            // Grid coordinates are world-space coordinates on the XZ plane (Y=0).
-            double px = x * 180.0 * source_->camera_zoom;
-            double py = 0.0;
-            double pz = z * 180.0 * source_->camera_zoom;
-            const double cp = std::cos(pitch), sp = std::sin(pitch);
-            const double cy = std::cos(yaw), syaw = std::sin(yaw);
-            const double ct = std::cos(tilt), st = std::sin(tilt);
-            const double nx = px * cy + pz * syaw;
-            pz = -px * syaw + pz * cy;
-            px = nx;
-            double ny = py * cp - pz * sp;
-            pz = py * sp + pz * cp;
-            py = ny;
-            ny = py * ct - pz * st;
-            pz = py * st + pz * ct;
-            py = ny - source_->camera_height;
-            pz += source_->position[2];
-            const double depth = focal + pz;
+        // Transform a model-space point exactly like the preview shader.
+        auto transform = [&](const std::array<float, 3> &v) {
+            double x = v[0] * 180.0 * source_->scale[0];
+            double y = v[1] * 180.0 * source_->scale[1];
+            double z = v[2] * 180.0 * source_->scale[2];
+            rotate_vector_by_quaternion(x, y, z, source_->orientation);
+            return std::array<double, 3>{{x, y, z}};
+        };
+        auto to_camera = [&](double x, double y, double z) {
+            const double nx = x * cy + z * syaw;
+            z = -x * syaw + z * cy;
+            x = nx;
+            const double ny = y * cp - z * sp;
+            z = y * sp + z * cp;
+            y = ny;
+            const double ty = y * ct - z * st;
+            z = y * st + z * ct;
+            y = ty - source_->camera_height;
+            x *= source_->camera_zoom;
+            y *= source_->camera_zoom;
+            z = z * source_->camera_zoom + source_->position[2];
+            return std::array<double, 3>{{x, y, z}};
+        };
+        auto project = [&](const std::array<double, 3> &p, QPointF &screen, double *depthOut = nullptr) {
+            const auto v = to_camera(p[0], p[1], p[2]);
+            const double depth = focal + v[2];
             if (depth <= focal * 0.1)
                 return false;
             const double perspective = focal / depth;
-            const double ox = source_->width * 0.5 + source_->position[0] + source_->camera_pan_x + px * perspective;
-            const double oy = source_->height * 0.5 + source_->position[1] + source_->camera_pan_y + py * perspective;
-            screen = QPointF(ox * sx, oy * sy);
+            const double px = source_->width * 0.5 + source_->position[0] +
+                source_->camera_pan_x + v[0] * perspective;
+            const double py = source_->height * 0.5 + source_->position[1] +
+                source_->camera_pan_y + v[1] * perspective;
+            screen = QPointF(px * sx, py * sy);
+            if (depthOut) *depthOut = depth;
             return std::isfinite(screen.x()) && std::isfinite(screen.y());
         };
 
-        painter.save();
-        painter.setClipRect(rect());
-        // Draw farther-spaced major lines first; minor lines remain deliberately subtle.
-        for (int i = -16; i <= 16; ++i) {
-            const double coordinate = i * 0.5;
-            const bool major = (i % 4) == 0;
-            const QColor gridColor = major ? QColor(145, 158, 175, 72) : QColor(125, 139, 155, 30);
-            painter.setPen(QPen(gridColor, major ? 1.15 : 0.75));
-            QPointF a, b;
-            if (project_floor(coordinate, -8.0, a) && project_floor(coordinate, 8.0, b))
-                painter.drawLine(a, b);
-            if (project_floor(-8.0, coordinate, a) && project_floor(8.0, coordinate, b))
-                painter.drawLine(a, b);
+        // Find the actual lowest point after object scaling and its own rotation.
+        // The floor is world-horizontal and sits just below that point.
+        double minY = std::numeric_limits<double>::max();
+        double minX = std::numeric_limits<double>::max();
+        double maxX = std::numeric_limits<double>::lowest();
+        double minZ = std::numeric_limits<double>::max();
+        double maxZ = std::numeric_limits<double>::lowest();
+        std::vector<std::array<double, 3>> transformed;
+        transformed.reserve(source_->mesh.vertices.size());
+        for (const auto &vertex : source_->mesh.vertices) {
+            auto p = transform(vertex.position);
+            transformed.push_back(p);
+            minX = std::min(minX, p[0]); maxX = std::max(maxX, p[0]);
+            minY = std::min(minY, p[1]);
+            minZ = std::min(minZ, p[2]); maxZ = std::max(maxZ, p[2]);
         }
-        painter.restore();
+        if (!std::isfinite(minY) || !std::isfinite(minX) || !std::isfinite(minZ))
+            return;
+
+        const double modelWidth = std::max(maxX - minX, maxZ - minZ);
+        const double modelHeight = std::max(1.0, modelWidth);
+        const double extent = std::max(modelHeight * 1.5, 180.0);
+        const double centerX = (minX + maxX) * 0.5;
+        const double centerZ = (minZ + maxZ) * 0.5;
+        const double floorY = minY - std::max(modelHeight * 0.005, 0.5);
+        const double spacing = std::max(modelHeight / 20.0, 8.0);
+        const int halfLines = std::clamp(static_cast<int>(std::ceil(extent / spacing)), 8, 48);
+
+        // A separate alpha mask removes the grid wherever the projected model
+        // silhouette covers it. This keeps the floor behind the chair/ottoman
+        // even though the properties overlay itself is composited above OBS.
+        QImage modelMask(size(), QImage::Format_ARGB32_Premultiplied);
+        modelMask.fill(Qt::transparent);
+        {
+            QPainter maskPainter(&modelMask);
+            maskPainter.setRenderHint(QPainter::Antialiasing, true);
+            maskPainter.setPen(Qt::NoPen);
+            maskPainter.setBrush(Qt::white);
+            for (size_t i = 0; i + 2 < transformed.size(); i += 3) {
+                QPointF a, b, d;
+                if (!project(transformed[i], a) ||
+                    !project(transformed[i + 1], b) ||
+                    !project(transformed[i + 2], d))
+                    continue;
+                QPolygonF triangle;
+                triangle << a << b << d;
+                maskPainter.drawPolygon(triangle);
+            }
+        }
+
+        QImage floorLayer(size(), QImage::Format_ARGB32_Premultiplied);
+        floorLayer.fill(Qt::transparent);
+        {
+            QPainter floorPainter(&floorLayer);
+            floorPainter.setRenderHint(QPainter::Antialiasing, true);
+            for (int i = -halfLines; i <= halfLines; ++i) {
+                const double offset = i * spacing;
+                const bool major = (i % 5) == 0;
+                floorPainter.setPen(QPen(
+                    major ? QColor(165, 178, 194, 105) : QColor(145, 158, 175, 48),
+                    major ? 1.25 : 0.8));
+                QPointF a, b;
+                if (project({{centerX + offset, floorY, centerZ - extent}}, a) &&
+                    project({{centerX + offset, floorY, centerZ + extent}}, b))
+                    floorPainter.drawLine(a, b);
+                if (project({{centerX - extent, floorY, centerZ + offset}}, a) &&
+                    project({{centerX + extent, floorY, centerZ + offset}}, b))
+                    floorPainter.drawLine(a, b);
+            }
+            // Remove all pixels covered by the model silhouette.
+            floorPainter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+            floorPainter.drawImage(0, 0, modelMask);
+        }
+
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.drawImage(0, 0, floorLayer);
     }
 
     void mousePressEvent(QMouseEvent *event) override
@@ -773,19 +842,21 @@ protected:
         constexpr double tiltSensitivity = 0.35;
 
         if (active_button_ == Qt::LeftButton) {
-            // Orbit the view with a practical mouse sensitivity. A 300 px
-            // horizontal drag now turns the view by 180 degrees. Mouse capture
-            // keeps the gesture active until the button is released, even when
-            // the pointer leaves the preview widget.
-            constexpr double degreesPerPixel = 0.60;
+            // Map the drag to the preview dimensions: half the preview width
+            // equals one full yaw turn; 37.5% of its height equals 85 degrees
+            // of pitch. Mouse capture preserves the gesture outside the widget.
+            const double previewWidth = std::max(1, width());
+            const double previewHeight = std::max(1, height());
+            const double yawDegreesPerPixel = 720.0 / previewWidth;
+            const double pitchDegreesPerPixel = 85.0 / (0.375 * previewHeight);
             constexpr double maxPitch = 85.0;
             const double pitch = std::clamp(
                 static_cast<double>(source_->camera_orbit_x) +
-                    delta.y() * degreesPerPixel,
+                    delta.y() * pitchDegreesPerPixel,
                 -maxPitch, maxPitch);
             const double yaw = std::remainder(
                 static_cast<double>(source_->camera_orbit_y) -
-                    delta.x() * degreesPerPixel,
+                    delta.x() * yawDegreesPerPixel,
                 360.0);
             applyValues({{"camera_orbit_x", pitch},
                          {"camera_orbit_y", yaw}});
