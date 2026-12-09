@@ -816,21 +816,6 @@ protected:
     }
 
 private:
-    Vec3 trackballPoint(const QPoint &position) const
-    {
-        const double radius = std::max(1.0, std::min(width(), height()) * 0.48);
-        double x = (position.x() - width() * 0.5) / radius;
-        double y = (height() * 0.5 - position.y()) / radius;
-        const double lengthSquared = x*x + y*y;
-        if (lengthSquared <= 1.0)
-            return {x, y, std::sqrt(1.0 - lengthSquared)};
-
-        const double inverseLength = 1.0 / std::sqrt(lengthSquared);
-        x *= inverseLength;
-        y *= inverseLength;
-        return {x, y, 0.0};
-    }
-
     void applyValues(const std::vector<std::pair<const char *, double>> &values)
     {
         if (!source_ || !source_->source)
