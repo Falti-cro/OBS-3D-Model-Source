@@ -2056,6 +2056,8 @@ void source_update(void *opaque, obs_data_t *settings)
     data->point_light_color = static_cast<uint32_t>(obs_data_get_int(settings, "point_light_color"));
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
+    data->lighting_diagnostics_logged = false;
+    data->target_readback_logged = false;
     blog(LOG_INFO, "\n[3D Model Source] SETTINGS UPDATE – LIGHTING\n  Main light ray direction: (%.3f, %.3f, %.3f)\n  Main light intensity: %.3f\n  Ambient intensity: %.3f\n  Specular intensity: %.3f\n  Force lighting: %s\n  Point light enabled: %s\n  Point light position: (%.3f, %.3f, %.3f)\n  Point light intensity: %.3f\n  Environment map: %s\n  Environment intensity: %.3f",
          data->light_direction[0], data->light_direction[1], data->light_direction[2],
          data->light_intensity, data->ambient_intensity, data->specular_intensity,
@@ -2189,11 +2191,12 @@ void log_lighting_normal_diagnostics(ModelSource *data)
         max_ndotl = std::max(max_ndotl, ndotl);
     }
 
-    blog(LOG_INFO, "\n[3D Model Source] LIGHT / NORMAL DIAGNOSTICS (CPU SAMPLE)\n  Sampled vertices: %zu of %zu (stride %zu)\n  Shader-equivalent surface-to-light vector: (%.4f, %.4f, %.4f)\n  NdotL: min=%.4f max=%.4f average=%.4f\n  Samples receiving direct main light: %zu\n  Samples receiving no direct main light: %zu\n  Facing camera (NdotV > 0): %zu\n  Facing away from camera: %zu\n  Zero-length normals: %zu\n  NOTE: This is a vertex sample, not a per-pixel GPU readback.",
+    blog(LOG_INFO, "\n[3D Model Source] LIGHT / NORMAL DIAGNOSTICS (CPU SAMPLE)\n  Sampled vertices: %zu of %zu (stride %zu)\n  Shader-equivalent surface-to-light vector: (%.4f, %.4f, %.4f)\n  NdotL: min=%.4f max=%.4f average=%.4f\n  Samples receiving direct main light: %zu\n  Samples receiving no direct main light: %zu\n  Facing camera (NdotV > 0): %zu\n  Facing away from camera: %zu\n  Average NdotV: %.4f\n  Zero-length normals: %zu\n  NOTE: This is a vertex sample, not a per-pixel GPU readback.",
          sampled, data->mesh.vertices.size(), stride, lx, ly, lz,
          sampled ? min_ndotl : 0.0f, sampled ? max_ndotl : 0.0f,
          sampled ? static_cast<float>(sum_ndotl / sampled) : 0.0f,
-         lit, unlit, camera_front, camera_back, zero_normals);
+         lit, unlit, camera_front, camera_back,
+         sampled ? static_cast<float>(sum_ndotv / sampled) : 0.0f, zero_normals);
     data->lighting_diagnostics_logged = true;
 }
 
