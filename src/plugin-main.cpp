@@ -737,12 +737,10 @@ protected:
                 mouse->button() != Qt::MiddleButton)
                 return QObject::eventFilter(watched, event);
 
-            // Accept input only inside the fitted model image, then convert
-            // the pointer to that image's own pixel coordinate system.
+            // Orbit interaction is defined by the OBSQTDisplay widget,
+            // not by the model image rectangle inside it. Mouse events
+            // received here are already in OBSQTDisplay-local coordinates.
             const QPointF localPosition = mouse->position();
-            const QRectF imageRect = getPreviewImageRect();
-            if (!imageRect.contains(localPosition))
-                return QObject::eventFilter(watched, event);
 
             active_button_ = mouse->button();
             last_widget_position_ = localPosition;
@@ -779,10 +777,14 @@ protected:
                 std::max<uint32_t>(1u, source_->height));
 
             if (active_button_ == Qt::LeftButton) {
+                // Both sensitivity factors and mouse deltas use OBSQTDisplay
+                // logical pixels. Do not use the Properties dialog or image size.
+                const int displayWidth = std::max(1, obsQtDisplay_->width());
+                const int displayHeight = std::max(1, obsQtDisplay_->height());
                 const double yawDegreesPerDisplayPixel =
-                    180.0 / (0.45 * std::max(1, obsQtDisplay_->width()));
+                    180.0 / (0.45 * displayWidth);
                 const double pitchDegreesPerDisplayPixel =
-                    85.0 / (0.375 * std::max(1, obsQtDisplay_->height()));
+                    85.0 / (0.375 * displayHeight);
                 constexpr double maxPitch = 85.0;
                 const double pitch = std::clamp(
                     static_cast<double>(source_->camera_orbit_x) +
