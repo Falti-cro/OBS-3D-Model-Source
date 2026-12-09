@@ -2134,6 +2134,65 @@ void source_update(void *opaque, obs_data_t *settings)
 uint32_t source_width(void *opaque) { return static_cast<ModelSource *>(opaque)->width; }
 uint32_t source_height(void *opaque) { return static_cast<ModelSource *>(opaque)->height; }
 
+// CPU-side mirror of the shader's normal/light transforms. This is diagnostic only:
+// it samples the loaded vertex normals and does not change rendering state or geometry.
+void log_lighting_normal_diagnostics(ModelSource *data)
+{
+    if (!data || data->mesh.vertices.empty()) return;
+
+    const float radians = 0.01745329251994329577f;
+    auto rotate_axis = [](float &x, float &y, float &z, float angle, int axis) {
+        const float sn = std::sin(angle), cs = std::cos(angle);
+        if (axis == 0) { const float ny = y * cs - z * sn; z = y * sn + z * cs; y = ny; }
+        else if (axis == 1) { const float nx = x * cs + z * sn; z = -x * sn + z * cs; x = nx; }
+        else { const float nx = x * cs - y * sn; y = x * sn + y * cs; x = nx; }
+    };
+    float lx = data->light_direction[0];
+    float ly = data->light_direction[1];
+    float lz = data->light_direction[2];
+    rotate_axis(lx, ly, lz, data->camera_orbit_x * radians, 0);
+    rotate_axis(lx, ly, lz, data->camera_orbit_y * radians, 1);
+    rotate_axis(lx, ly, lz, data->camera_tilt * radians, 0);
+    const float light_length = std::sqrt(lx * lx + ly * ly + lz * lz);
+    if (light_length > 1.0e-6f) { lx = -lx / light_length; ly = -ly / light_length; lz = -lz / light_length; }
+
+    const size_t stride = std::max<size_t>(1, data->mesh.vertices.size() / 4096);
+    size_t sampled = 0, lit = 0, unlit = 0, camera_front = 0, camera_back = 0, zero_normals = 0;
+    double sum_ndotl = 0.0, sum_ndotv = 0.0;
+    float min_ndotl = 1.0f, max_ndotl = -1.0f;
+    for (size_t i = 0; i < data->mesh.vertices.size(); i += stride) {
+        const auto &source = data->mesh.vertices[i].normal;
+        float nx = source[0] / std::max(std::abs(data->scale[0]), 0.0001f);
+        float ny = source[1] / std::max(std::abs(data->scale[1]), 0.0001f);
+        float nz = source[2] / std::max(std::abs(data->scale[2]), 0.0001f);
+        rotate_axis(nx, ny, nz, data->rotation[0] * radians, 0);
+        rotate_axis(nx, ny, nz, data->rotation[1] * radians, 1);
+        rotate_axis(nx, ny, nz, data->rotation[2] * radians, 2);
+        rotate_axis(nx, ny, nz, data->camera_orbit_x * radians, 0);
+        rotate_axis(nx, ny, nz, data->camera_orbit_y * radians, 1);
+        rotate_axis(nx, ny, nz, data->camera_tilt * radians, 0);
+        const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (nl < 1.0e-6f) { ++zero_normals; continue; }
+        nx /= nl; ny /= nl; nz /= nl;
+        const float ndotl = std::clamp(nx * lx + ny * ly + nz * lz, 0.0f, 1.0f);
+        const float ndotv = std::clamp(nz, 0.0f, 1.0f);
+        ++sampled;
+        if (ndotl > 0.001f) ++lit; else ++unlit;
+        if (ndotv > 0.001f) ++camera_front; else ++camera_back;
+        sum_ndotl += ndotl;
+        sum_ndotv += ndotv;
+        min_ndotl = std::min(min_ndotl, ndotl);
+        max_ndotl = std::max(max_ndotl, ndotl);
+    }
+
+    blog(LOG_INFO, "\\n[3D Model Source] LIGHT / NORMAL DIAGNOSTICS (CPU SAMPLE)\\n  Sampled vertices: %zu of %zu (stride %zu)\\n  Shader-equivalent surface-to-light vector: (%.4f, %.4f, %.4f)\\n  NdotL: min=%.4f max=%.4f average=%.4f\\n  Samples receiving direct main light: %zu\\n  Samples receiving no direct main light: %zu\\n  Facing camera (NdotV > 0): %zu\\n  Facing away from camera: %zu\\n  Zero-length normals: %zu\\n  NOTE: This is a vertex sample, not a per-pixel GPU readback.",
+         sampled, data->mesh.vertices.size(), stride, lx, ly, lz,
+         sampled ? min_ndotl : 0.0f, sampled ? max_ndotl : 0.0f,
+         sampled ? static_cast<float>(sum_ndotl / sampled) : 0.0f,
+         lit, unlit, camera_front, camera_back, zero_normals);
+    data->lighting_diagnostics_logged = true;
+}
+
 void source_render(void *opaque, gs_effect_t *)
 {
     auto *data = static_cast<ModelSource *>(opaque);
@@ -2269,6 +2328,16 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_use_environment, data->environment_texture ? 1.0f : 0.0f);
     gs_effect_set_float(data->param_environment_intensity, data->environment_intensity);
 
+    if (!data->lighting_diagnostics_logged) {
+        blog(LOG_INFO, "\\n[3D Model Source] RENDER LIGHTING STATE\\n  Main light ray direction (UI/world): (%.4f, %.4f, %.4f)\\n  Main light intensity: %.4f\\n  Ambient intensity: %.4f\\n  Specular intensity: %.4f\\n  Force lighting: %s\\n  Environment texture loaded: %s\\n  Environment intensity: %.4f\\n  Point light intensity sent to shader: %.4f",
+             data->light_direction[0], data->light_direction[1], data->light_direction[2],
+             data->light_intensity, data->ambient_intensity, data->specular_intensity,
+             data->force_lighting ? "yes" : "no",
+             data->environment_texture ? "yes" : "no", data->environment_intensity,
+             data->point_light_enabled ? data->point_light_intensity : 0.0f);
+        log_lighting_normal_diagnostics(data);
+    }
+
     bool model_pass = false;
     for (const auto &material : data->render_materials) {
         vec4 diffuse;
@@ -2301,6 +2370,22 @@ void source_render(void *opaque, gs_effect_t *)
         gs_effect_set_float(data->param_roughness, material.material.roughness);
         gs_effect_set_float(data->param_use_metallic_map, material.metallic_texture ? 1.0f : 0.0f);
         gs_effect_set_float(data->param_use_roughness_map, material.roughness_texture ? 1.0f : 0.0f);
+        if (!data->lighting_diagnostics_logged || !model_pass) {
+            blog(LOG_INFO, "\\n[3D Model Source] SHADER MATERIAL BINDING\\n  Material: %s\\n  Kd=(%.3f, %.3f, %.3f)\\n  Ka present=%s\\n  Ks present=%s value=(%.3f, %.3f, %.3f)\\n  Pm=%.3f Pr=%.3f has_Pr=%s\\n  Ns=%.2f has_Ns=%s illum=%d\\n  Metallic map=%s Roughness map=%s Normal map=%s Diffuse map=%s",
+                 material.material.name.c_str(),
+                 material.material.diffuse[0], material.material.diffuse[1], material.material.diffuse[2],
+                 material.material.has_ambient ? "yes" : "no",
+                 material.material.has_specular ? "yes" : "no",
+                 material.material.specular[0], material.material.specular[1], material.material.specular[2],
+                 material.material.metallic, material.material.roughness,
+                 material.material.has_roughness ? "yes" : "no",
+                 material.material.shininess, material.material.has_shininess ? "yes" : "no",
+                 material.material.illumination_model,
+                 material.metallic_texture ? "loaded" : "none",
+                 material.roughness_texture ? "loaded" : "none",
+                 material.normal_texture ? "loaded" : "none",
+                 material.texture ? "loaded" : "none");
+        }
         gs_effect_set_texture(data->param_metallic_tex,
                               material.metallic_texture ? material.metallic_texture : data->fallback_texture);
         gs_effect_set_texture(data->param_roughness_tex,
@@ -2365,6 +2450,9 @@ void source_render(void *opaque, gs_effect_t *)
             } else {
                 uint64_t nonzero_alpha = 0;
                 uint64_t nonzero_rgb = 0;
+                uint64_t sum_r = 0, sum_g = 0, sum_b = 0;
+                uint8_t min_r = 255, min_g = 255, min_b = 255;
+                uint8_t max_r = 0, max_g = 0, max_b = 0;
                 uint32_t min_x = data->width, min_y = data->height;
                 uint32_t max_x = 0, max_y = 0;
                 for (uint32_t y = 0; y < data->height; ++y) {
@@ -2372,6 +2460,9 @@ void source_render(void *opaque, gs_effect_t *)
                     for (uint32_t x = 0; x < data->width; ++x) {
                         const uint8_t *px = row + static_cast<size_t>(x) * 4;
                         if (px[0] || px[1] || px[2]) ++nonzero_rgb;
+                        sum_r += px[0]; sum_g += px[1]; sum_b += px[2];
+                        min_r = std::min(min_r, px[0]); min_g = std::min(min_g, px[1]); min_b = std::min(min_b, px[2]);
+                        max_r = std::max(max_r, px[0]); max_g = std::max(max_g, px[1]); max_b = std::max(max_b, px[2]);
                         if (px[3]) {
                             ++nonzero_alpha;
                             min_x = std::min(min_x, x);
@@ -2382,11 +2473,19 @@ void source_render(void *opaque, gs_effect_t *)
                     }
                 }
                 gs_stagesurface_unmap(data->readback);
-                if (nonzero_alpha) {
-
-                } else {
-
-                }
+                const uint64_t pixel_count = static_cast<uint64_t>(data->width) * data->height;
+                blog(LOG_INFO, "\\n[3D Model Source] GPU RENDER-TARGET PIXEL DIAGNOSTICS\\n  Target: %ux%u\\n  Non-zero alpha pixels: %llu / %llu\\n  Non-zero RGB pixels: %llu / %llu\\n  RGB min: (%u, %u, %u)\\n  RGB max: (%u, %u, %u)\\n  RGB average: (%.2f, %.2f, %.2f)\\n  Alpha bounds: x=%u..%u y=%u..%u",
+                     data->width, data->height,
+                     static_cast<unsigned long long>(nonzero_alpha),
+                     static_cast<unsigned long long>(pixel_count),
+                     static_cast<unsigned long long>(nonzero_rgb),
+                     static_cast<unsigned long long>(pixel_count),
+                     min_r, min_g, min_b, max_r, max_g, max_b,
+                     static_cast<double>(sum_r) / pixel_count,
+                     static_cast<double>(sum_g) / pixel_count,
+                     static_cast<double>(sum_b) / pixel_count,
+                     nonzero_alpha ? min_x : 0, nonzero_alpha ? max_x : 0,
+                     nonzero_alpha ? min_y : 0, nonzero_alpha ? max_y : 0);
                 data->target_readback_logged = true;
             }
         }
