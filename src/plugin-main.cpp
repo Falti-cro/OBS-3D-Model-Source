@@ -646,10 +646,13 @@ public:
             if (preview_ && preview_->isVisible()) {
                 if (size() != preview_->size())
                     setFixedSize(preview_->size());
-                move(preview_->mapToGlobal(QPoint(0, 0)));
-                if (!isVisible())
+                const QPoint target = preview_->mapToGlobal(QPoint(0, 0));
+                if (pos() != target)
+                    move(target);
+                if (!isVisible()) {
                     show();
-                raise();
+                    raise();
+                }
             } else if (isVisible()) {
                 hide();
             }
