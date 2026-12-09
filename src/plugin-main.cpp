@@ -719,7 +719,7 @@ void finish_slider_edit(const std::string &source_name);
 class CameraInteractionEventFilter final : public QObject {
 public:
     CameraInteractionEventFilter(ModelSource *source, QWidget *preview, QObject *parent)
-        : QObject(parent), source_(source), preview_(preview)
+        : QObject(parent), source_(source), obsQtDisplay_(preview)
     {
         setObjectName(QStringLiteral("3dModelCameraInteractionEventFilter"));
     }
@@ -727,7 +727,7 @@ public:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        if (watched != preview_ || !preview_ || !source_ || !source_->source)
+        if (watched != obsQtDisplay_ || !obsQtDisplay_ || !source_ || !source_->source)
             return QObject::eventFilter(watched, event);
 
         if (event->type() == QEvent::MouseButtonPress) {
@@ -748,7 +748,7 @@ protected:
             last_widget_position_ = localPosition;
             last_image_position_ = mapToImageCoordinates(localPosition);
             begin_slider_edit(source_->source_name);
-            preview_->grabMouse();
+            obsQtDisplay_->grabMouse();
             return true;
         }
 
@@ -779,18 +779,18 @@ protected:
                 std::max<uint32_t>(1u, source_->height));
 
             if (active_button_ == Qt::LeftButton) {
-                const double yawDegreesPerPixel =
-                    180.0 / (0.45 * std::max(1, preview_->width()));
-                const double pitchDegreesPerPixel =
-                    85.0 / (0.375 * std::max(1, preview_->height()));
+                const double yawDegreesPerDisplayPixel =
+                    180.0 / (0.45 * std::max(1, obsQtDisplay_->width()));
+                const double pitchDegreesPerDisplayPixel =
+                    85.0 / (0.375 * std::max(1, obsQtDisplay_->height()));
                 constexpr double maxPitch = 85.0;
                 const double pitch = std::clamp(
                     static_cast<double>(source_->camera_orbit_x) +
-                        widgetDelta.y() * pitchDegreesPerPixel,
+                        widgetDelta.y() * pitchDegreesPerDisplayPixel,
                     -maxPitch, maxPitch);
                 const double yaw = std::remainder(
                     static_cast<double>(source_->camera_orbit_y) -
-                        widgetDelta.x() * yawDegreesPerPixel,
+                        widgetDelta.x() * yawDegreesPerDisplayPixel,
                     360.0);
                 applyValues({{"camera_orbit_x", pitch},
                              {"camera_orbit_y", yaw}});
@@ -854,8 +854,8 @@ private:
             return;
         const std::string sourceName = source_ ? source_->source_name : std::string();
         active_button_ = Qt::NoButton;
-        if (preview_ && QWidget::mouseGrabber() == preview_)
-            preview_->releaseMouse();
+        if (obsQtDisplay_ && QWidget::mouseGrabber() == obsQtDisplay_)
+            obsQtDisplay_->releaseMouse();
         finish_slider_edit(sourceName);
     }
 
@@ -864,8 +864,8 @@ private:
         // The plugin's OBSQTDisplay belongs to its Properties dialog, but may
         // contain letterboxing around the actual render target. Compute the
         // centered aspect-fit image rectangle in display-local coordinates.
-        const double widgetWidth = std::max(1, preview_ ? preview_->width() : 1);
-        const double widgetHeight = std::max(1, preview_ ? preview_->height() : 1);
+        const double widgetWidth = std::max(1, obsQtDisplay_ ? obsQtDisplay_->width() : 1);
+        const double widgetHeight = std::max(1, obsQtDisplay_ ? obsQtDisplay_->height() : 1);
         const double renderWidth = static_cast<double>(
             std::max<uint32_t>(1u, source_ ? source_->width : 1u));
         const double renderHeight = static_cast<double>(
@@ -895,7 +895,7 @@ private:
     }
 
     ModelSource *source_ = nullptr;
-    QPointer<QWidget> preview_;
+    QPointer<QWidget> obsQtDisplay_;
     Qt::MouseButton active_button_ = Qt::NoButton;
     QPointF last_widget_position_;
     QPointF last_image_position_;
