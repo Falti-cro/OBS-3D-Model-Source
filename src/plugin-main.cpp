@@ -710,6 +710,11 @@ protected:
                 mouse->button() != Qt::MiddleButton)
                 return QObject::eventFilter(watched, event);
 
+            // The OBSQTDisplay also contains letterboxing. Only begin a
+            // camera gesture when the pointer is over the actual fitted model image.
+            if (!getPreviewImageRect().contains(mouse->position()))
+                return QObject::eventFilter(watched, event);
+
             active_button_ = mouse->button();
             last_position_ = mouse->position().toPoint();
             begin_slider_edit(source_->source_name);
@@ -779,7 +784,8 @@ protected:
 
         if (event->type() == QEvent::Wheel) {
             auto *wheel = static_cast<QWheelEvent *>(event);
-            if (wheel->angleDelta().y() == 0)
+            if (!getPreviewImageRect().contains(wheel->position()) ||
+                wheel->angleDelta().y() == 0)
                 return QObject::eventFilter(watched, event);
             begin_slider_edit(source_->source_name);
             const double factor = std::pow(1.0015, wheel->angleDelta().y());
@@ -818,22 +824,31 @@ private:
         finish_slider_edit(sourceName);
     }
 
-    std::pair<double, double> getPreviewImageSize() const
+    QRectF getPreviewImageRect() const
     {
-        // OBSQTDisplay may be wider or taller than the actual image.
-        // Scale gestures against the aspect-fitted image rectangle, not the
-        // full display widget (which can include letterboxing).
+        // The plugin's OBSQTDisplay belongs to its Properties dialog, but may
+        // contain letterboxing around the actual render target. Compute the
+        // centered aspect-fit image rectangle in display-local coordinates.
         const double widgetWidth = std::max(1, preview_ ? preview_->width() : 1);
         const double widgetHeight = std::max(1, preview_ ? preview_->height() : 1);
         const double renderWidth = static_cast<double>(
             std::max<uint32_t>(1u, source_ ? source_->width : 1u));
         const double renderHeight = static_cast<double>(
             std::max<uint32_t>(1u, source_ ? source_->height : 1u));
-        const double renderAspect = renderWidth / renderHeight;
-        const double widgetAspect = widgetWidth / widgetHeight;
-        if (widgetAspect > renderAspect)
-            return {widgetHeight * renderAspect, widgetHeight};
-        return {widgetWidth, widgetWidth / renderAspect};
+        const double scale = std::min(widgetWidth / renderWidth,
+                                      widgetHeight / renderHeight);
+        const double imageWidth = renderWidth * scale;
+        const double imageHeight = renderHeight * scale;
+        return QRectF((widgetWidth - imageWidth) * 0.5,
+                      (widgetHeight - imageHeight) * 0.5,
+                      imageWidth, imageHeight);
+    }
+
+    std::pair<double, double> getPreviewImageSize() const
+    {
+        const QRectF imageRect = getPreviewImageRect();
+        return {std::max(1.0, imageRect.width()),
+                std::max(1.0, imageRect.height())};
     }
 
     ModelSource *source_ = nullptr;
