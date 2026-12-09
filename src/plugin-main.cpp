@@ -8,6 +8,9 @@
 #include <QWidget>
 #include <QKeyEvent>
 #include <QSlider>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QLabel>
 #include <QPainter>
 #include <QTimer>
 #include <QPointer>
@@ -861,12 +864,57 @@ private:
         obs_data_release(settings);
     }
 
+    void syncRotationControls()
+    {
+        if (!dialog_ || !source_)
+            return;
+
+        const char *labels[] = {"Rotation X", "Rotation Y", "Rotation Z"};
+        const double values[] = {source_->rotation[0], source_->rotation[1],
+                                 source_->rotation[2]};
+        for (int axis = 0; axis < 3; ++axis) {
+            const auto labelWidgets = dialog_->findChildren<QLabel *>();
+            for (QLabel *label : labelWidgets) {
+                if (!label || label->text() != QString::fromLatin1(labels[axis]))
+                    continue;
+
+                QWidget *rowParent = label->parentWidget();
+                QFormLayout *form = rowParent
+                    ? qobject_cast<QFormLayout *>(rowParent->layout()) : nullptr;
+                if (!form)
+                    continue;
+
+                int row = -1;
+                QFormLayout::ItemRole role = QFormLayout::LabelRole;
+                form->getWidgetPosition(label, &row, &role);
+                if (row < 0)
+                    continue;
+
+                QLayoutItem *fieldItem = form->itemAt(row, QFormLayout::FieldRole);
+                QWidget *field = fieldItem ? fieldItem->widget() : nullptr;
+                if (!field)
+                    continue;
+
+                // OBS connects its float slider to the paired spin box.
+                // Updating the spin box therefore updates both controls and
+                // routes the final value through OBS' normal settings view.
+                const auto spinBoxes = field->findChildren<QDoubleSpinBox *>();
+                if (!spinBoxes.empty())
+                    spinBoxes.front()->setValue(std::round(values[axis]));
+                break;
+            }
+        }
+    }
+
     void finishInteraction()
     {
         if (active_button_ == Qt::NoButton)
             return;
 
         const std::string sourceName = source_ ? source_->source_name : std::string();
+        if (active_button_ == Qt::LeftButton)
+            syncRotationControls();
+
         active_button_ = Qt::NoButton;
         if (QWidget::mouseGrabber() == this)
             releaseMouse();
