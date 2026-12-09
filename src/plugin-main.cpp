@@ -486,9 +486,9 @@ public:
             if (preview_ && preview_->isVisible()) {
                 setFixedSize(preview_->size());
                 move(preview_->mapToGlobal(QPoint(0, 0)));
-                show();
-                raise();
-            } else {
+                if (!isVisible())
+                    show();
+            } else if (isVisible()) {
                 hide();
             }
             update();
