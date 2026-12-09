@@ -117,10 +117,10 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
     std::error_code ec;
     const bool exists = std::filesystem::exists(file, ec);
 
-    blog(LOG_INFO, "\n[3D Model Source] MTL LOAD START\n  File: %s\n  Exists: %s", file.string().c_str(), exists ? "yes" : "no");
+    blog(LOG_WARNING, "[3D Model Source] MTL file not found: %s", file.string().c_str());
     std::ifstream in(file);
     if (!in) {
-        blog(LOG_WARNING, "\n[3D Model Source] MTL LOAD FAILED\n  Could not open: %s", file.string().c_str());
+        
         return;
     }
 
@@ -203,18 +203,9 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
         }
     }
 
-    blog(LOG_INFO, "\n[3D Model Source] MTL MATERIAL SUMMARY\n  File: %s\n  Materials parsed: %zu\n  Texture maps parsed: %zu",
-         file.string().c_str(), parsed_materials, parsed_maps);
+    
     for (const auto &m : mesh.materials) {
-        blog(LOG_INFO, "\n[3D Model Source] MTL MATERIAL VALUES\n  Name: %s\n  Ka present: %s value=(%.3f, %.3f, %.3f)\n  Kd=(%.3f, %.3f, %.3f)\n  Ks present: %s value=(%.3f, %.3f, %.3f)\n  Ns present: %s value=%.2f\n  Pm=%.3f\n  Pr present: %s value=%.3f\n  illum=%d\n  Opacity=%.3f",
-             m.name.c_str(), m.has_ambient ? "yes" : "no",
-             m.ambient[0], m.ambient[1], m.ambient[2],
-             m.diffuse[0], m.diffuse[1], m.diffuse[2],
-             m.has_specular ? "yes" : "no",
-             m.specular[0], m.specular[1], m.specular[2],
-             m.has_shininess ? "yes" : "no", m.shininess,
-             m.metallic, m.has_roughness ? "yes" : "no",
-             m.roughness, m.illumination_model, m.opacity);
+        
     }
 
 }
@@ -228,11 +219,11 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     const bool file_exists = std::filesystem::is_regular_file(path, file_ec);
     const auto file_size = file_exists ? std::filesystem::file_size(path, file_ec) : 0;
 
-    blog(LOG_INFO, "\n[3D Model Source] OBJ LOAD START\n  File: %s\n  Exists: %s\n  Size: %llu bytes", path.c_str(), file_exists ? "yes" : "no", static_cast<unsigned long long>(file_size));
+    
     std::ifstream in(path);
     if (!in) {
         error = "Cannot open OBJ file: " + path;
-        blog(LOG_ERROR, "\n[3D Model Source] OBJ LOAD FAILED\n  %s", error.c_str());
+        
         return false;
     }
 
@@ -334,10 +325,10 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     }
     if(mesh.vertices.empty()) {
         error="OBJ contains no renderable faces.";
-        blog(LOG_ERROR, "\n[3D Model Source] OBJ LOAD FAILED\n  %s", error.c_str());
+        
         return false;
     }
-    blog(LOG_INFO, "\n[3D Model Source] OBJ GEOMETRY SUMMARY\n  Positions: %zu\n  Source normals: %zu\n  UV coordinates: %zu\n  Faces: %zu\n  Triangles: %zu\n  usemtl statements: %zu\n  Normal refs: %zu (resolved %zu, invalid %zu)\n  Generated face normals: %zu\n  Expanded vertices: %zu\n  Submeshes: %zu", positions.size(), normals.size(), texcoords.size(), face_count, triangle_count, usemtl_count, normal_references, resolved_normal_references, invalid_normal_references, generated_face_normals, mesh.vertices.size(), mesh.submeshes.size());
+    
 
 
     const std::filesystem::path obj_file(path);
@@ -356,7 +347,7 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
         bool matched = false;
         for (const auto &material : mesh.materials)
             if (material.name == submesh.material_name) { matched = true; break; }
-        blog(matched ? LOG_INFO : LOG_WARNING, "\n[3D Model Source] OBJ SUBMESH MATERIAL\n  usemtl: %s\n  Vertices: %zu\n  Matching MTL material: %s", submesh.material_name.empty() ? "(default)" : submesh.material_name.c_str(), submesh.vertices.size(), matched ? "yes" : "NO - fallback material");
+        
     }
 
     // Center and normalize all submeshes using the same model bounds.
@@ -368,13 +359,13 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     float extent=0.0f;
     for(int k=0;k<3;++k) { center[k]=(lo[k]+hi[k])*0.5f; extent=std::max(extent,hi[k]-lo[k]); }
     const float normalize=(extent>1.0e-6f)?(2.0f/extent):1.0f;
-    blog(LOG_INFO, "\n[3D Model Source] OBJ NORMALIZATION\n  Bounds: min=(%.5f, %.5f, %.5f) max=(%.5f, %.5f, %.5f)\n  Center: (%.5f, %.5f, %.5f)\n  Extent: %.5f\n  Applied scale: %.5f", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], center[0], center[1], center[2], extent, normalize);
+    
     for(Vertex &v:mesh.vertices) for(int k=0;k<3;++k) v.position[k]=(v.position[k]-center[k])*normalize;
     for(Submesh &submesh:mesh.submeshes)
         for(Vertex &v:submesh.vertices)
             for(int k=0;k<3;++k) v.position[k]=(v.position[k]-center[k])*normalize;
 
-    blog(LOG_INFO, "\n[3D Model Source] OBJ LOAD COMPLETE\n  File: %s\n  Materials: %zu\n  Submeshes: %zu\n  Render vertices: %zu", path.c_str(), mesh.materials.size(), mesh.submeshes.size(), mesh.vertices.size());
+    
 
     return true;
 }
