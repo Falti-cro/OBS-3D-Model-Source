@@ -1084,17 +1084,16 @@ void release_gpu(ModelSource *data)
 bool upload_mesh(ModelSource *data)
 {
     if (!data || data->mesh.vertices.empty()) {
-        blog(LOG_ERROR, "\n[3D Model Source] GPU UPLOAD ABORTED\n  Model data is null or contains no vertices.");
+        
         return false;
     }
-    blog(LOG_INFO, "\n[3D Model Source] GPU UPLOAD START\n  Submeshes: %zu\n  Materials in MTL: %zu",
-         data->mesh.submeshes.size(), data->mesh.materials.size());
+    
 
     const uint8_t white_pixel[4] = {255, 255, 255, 255};
     const uint8_t *white_data[1] = {white_pixel};
     data->fallback_texture = gs_texture_create(1, 1, GS_RGBA, 1, white_data, 0);
     if (!data->fallback_texture) {
-        blog(LOG_ERROR, "\n[3D Model Source] GPU UPLOAD FAILED\n  Could not create 1x1 fallback texture.");
+        
         return false;
     }
 
@@ -1112,14 +1111,7 @@ bool upload_mesh(ModelSource *data)
         item.material = find_material(submesh.material_name);
         item.vertex_count = static_cast<uint32_t>(submesh.vertices.size());
 
-        blog(LOG_INFO, "\n[3D Model Source] GPU MATERIAL BUFFER\n  Submesh/material: %s\n  Vertices: %u\n  Kd=(%.3f, %.3f, %.3f)\n  Ks=(%.3f, %.3f, %.3f)\n  Ka present: %s\n  Pm=%.3f Pr=%.3f (Pr present: %s)\n  Ns=%.2f illum=%d",
-             item.material.name.c_str(), item.vertex_count,
-             item.material.diffuse[0], item.material.diffuse[1], item.material.diffuse[2],
-             item.material.specular[0], item.material.specular[1], item.material.specular[2],
-             item.material.has_ambient ? "yes" : "no",
-             item.material.metallic, item.material.roughness,
-             item.material.has_roughness ? "yes" : "no",
-             item.material.shininess, item.material.illumination_model);
+        
 
 
         gs_vb_data *vb = gs_vbdata_create();
@@ -1141,8 +1133,7 @@ bool upload_mesh(ModelSource *data)
         item.vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
         gs_vbdata_destroy(vb);
         if (!item.vertex_buffer) {
-            blog(LOG_ERROR, "\n[3D Model Source] GPU MATERIAL BUFFER FAILED\n  Material: %s\n  Requested vertices: %zu",
-                 item.material.name.c_str(), count);
+            
             for (auto &created : data->render_materials) {
                 if (created.vertex_buffer) gs_vertexbuffer_destroy(created.vertex_buffer);
                 if (created.texture) gs_texture_destroy(created.texture);
@@ -1185,19 +1176,13 @@ bool upload_mesh(ModelSource *data)
         item.metallic_texture = load_scalar_map(item.material.metallic_map, "Metallic");
         item.roughness_texture = load_scalar_map(item.material.roughness_map, "Roughness");
 
-        blog(LOG_INFO, "\n[3D Model Source] GPU MATERIAL READY\n  Material: %s\n  Vertex buffer: %s\n  Diffuse texture: %s\n  Normal texture: %s\n  Metallic texture: %s\n  Roughness texture: %s",
-             item.material.name.c_str(), item.vertex_buffer ? "created" : "FAILED",
-             item.texture ? "loaded" : "(none)",
-             item.normal_texture ? "loaded" : "(none)",
-             item.metallic_texture ? "loaded" : "(none)",
-             item.roughness_texture ? "loaded" : "(none)");
+        
         data->render_materials.push_back(std::move(item));
     }
     data->vertex_count = 0;
     for (const auto &m : data->render_materials) data->vertex_count += m.vertex_count;
 
-    blog(LOG_INFO, "\n[3D Model Source] GPU UPLOAD COMPLETE\n  Render materials: %zu\n  Total vertices: %u",
-         data->render_materials.size(), data->vertex_count);
+    
     return !data->render_materials.empty();
 }
 bool is_supported_environment_image(const std::string &path, QString &reason)
@@ -1658,9 +1643,7 @@ void draw_perspective_guides(ModelSource *data)
 
 bool load_model(ModelSource *data)
 {
-    blog(LOG_INFO, "\n[3D Model Source] MODEL LOAD PIPELINE START\n  Source: %s\n  OBJ: %s",
-         data ? data->source_name.c_str() : "(null)",
-         data ? data->path.c_str() : "(null)");
+    
     if (data) {
         data->lighting_diagnostics_logged = false;
         data->shader_materials_logged = false;
@@ -1677,30 +1660,21 @@ bool load_model(ModelSource *data)
 
 
     if (!obj::load(data->path, data->mesh, data->error)) {
-        blog(LOG_ERROR, "\n[3D Model Source] MODEL LOAD PIPELINE FAILED\n  OBJ parser error: %s",
-             data->error.c_str());
+        
         return false;
     }
 
-    blog(LOG_INFO, "\n[3D Model Source] PARSER RESULT\n  Vertices: %zu\n  Submeshes: %zu\n  Materials: %zu\n  MTL library: %s",
-         data->mesh.vertices.size(), data->mesh.submeshes.size(),
-         data->mesh.materials.size(),
-         data->mesh.material_library.empty() ? "(none)" : data->mesh.material_library.c_str());
+    
 
     build_guide_edges(data);
-    blog(LOG_INFO, "\n[3D Model Source] GUIDE GEOMETRY\n  Bounds valid: %s\n  Min: (%.5f, %.5f, %.5f)\n  Max: (%.5f, %.5f, %.5f)\n  X edges: %zu\n  Y edges: %zu\n  Z edges: %zu",
-         data->model_bounds_valid ? "yes" : "no",
-         data->model_bounds_min[0], data->model_bounds_min[1], data->model_bounds_min[2],
-         data->model_bounds_max[0], data->model_bounds_max[1], data->model_bounds_max[2],
-         data->guide_edges[0].size(), data->guide_edges[1].size(), data->guide_edges[2].size());
+    
 
     if (!upload_mesh(data)) {
         data->error = "The OBJ was parsed, but its GPU buffers or material textures could not be created.";
-        blog(LOG_ERROR, "\n[3D Model Source] GPU UPLOAD FAILED\n  %s", data->error.c_str());
+        
         return false;
     }
-    blog(LOG_INFO, "\n[3D Model Source] MODEL LOAD PIPELINE COMPLETE\n  Render materials: %zu\n  Total render vertices: %u",
-         data->render_materials.size(), data->vertex_count);
+    
     return true;
 }
 
@@ -2075,15 +2049,7 @@ void source_update(void *opaque, obs_data_t *settings)
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
     data->lighting_diagnostics_logged = false;
     data->target_readback_logged = false;
-    blog(LOG_INFO, "\n[3D Model Source] SETTINGS UPDATE – LIGHTING\n  Main light ray direction: (%.3f, %.3f, %.3f)\n  Main light intensity: %.3f\n  Ambient intensity: %.3f\n  Specular intensity: %.3f\n  Force lighting: %s\n  Point light enabled: %s\n  Point light position: (%.3f, %.3f, %.3f)\n  Point light intensity: %.3f\n  Environment map: %s\n  Environment intensity: %.3f",
-         data->light_direction[0], data->light_direction[1], data->light_direction[2],
-         data->light_intensity, data->ambient_intensity, data->specular_intensity,
-         data->force_lighting ? "yes" : "no",
-         data->point_light_enabled ? "yes" : "no",
-         data->point_light_position[0], data->point_light_position[1], data->point_light_position[2],
-         data->point_light_intensity,
-         data->environment_path.empty() ? "(none)" : data->environment_path.c_str(),
-         data->environment_intensity);
+    
     data->guide_axis_enabled[0] = obs_data_get_bool(settings, "guide_axis_x");
     data->guide_axis_enabled[1] = obs_data_get_bool(settings, "guide_axis_y");
     data->guide_axis_enabled[2] = obs_data_get_bool(settings, "guide_axis_z");
@@ -2208,12 +2174,7 @@ void log_lighting_normal_diagnostics(ModelSource *data)
         max_ndotl = std::max(max_ndotl, ndotl);
     }
 
-    blog(LOG_INFO, "\n[3D Model Source] LIGHT / NORMAL DIAGNOSTICS (CPU SAMPLE)\n  Sampled vertices: %zu of %zu (stride %zu)\n  Shader-equivalent surface-to-light vector: (%.4f, %.4f, %.4f)\n  NdotL: min=%.4f max=%.4f average=%.4f\n  Samples receiving direct main light: %zu\n  Samples receiving no direct main light: %zu\n  Facing camera (NdotV > 0): %zu\n  Facing away from camera: %zu\n  Average NdotV: %.4f\n  Zero-length normals: %zu\n  NOTE: This is a vertex sample, not a per-pixel GPU readback.",
-         sampled, data->mesh.vertices.size(), stride, lx, ly, lz,
-         sampled ? min_ndotl : 0.0f, sampled ? max_ndotl : 0.0f,
-         sampled ? static_cast<float>(sum_ndotl / sampled) : 0.0f,
-         lit, unlit, camera_front, camera_back,
-         sampled ? static_cast<float>(sum_ndotv / sampled) : 0.0f, zero_normals);
+    
     data->lighting_diagnostics_logged = true;
 }
 
@@ -2252,9 +2213,7 @@ void source_render(void *opaque, gs_effect_t *)
         std::memcmp(&caller_viewport, &data->last_caller_viewport, sizeof(gs_rect)) != 0 ||
         std::memcmp(&caller_matrix, &data->last_caller_matrix, sizeof(matrix4)) != 0;
     if (caller_state_changed) {
-        blog(LOG_INFO, "\n[3D Model Source] CALLER GRAPHICS STATE\n  Viewport: x=%d y=%d width=%u height=%u\n  Cull mode: %d\n  Target size: %ux%u",
-             caller_viewport.x, caller_viewport.y, caller_viewport.cx, caller_viewport.cy,
-             static_cast<int>(caller_cull_mode), data->width, data->height);
+        
         data->last_caller_viewport = caller_viewport;
         data->last_caller_matrix = caller_matrix;
         data->caller_state_logged = true;
@@ -2263,8 +2222,7 @@ void source_render(void *opaque, gs_effect_t *)
     gs_texrender_reset(data->target);
     if (!gs_texrender_begin(data->target, data->width, data->height)) {
         if (!data->texrender_failure_logged) {
-            blog(LOG_ERROR, "\n[3D Model Source] RENDER-TARGET BEGIN FAILED\n  Requested target: %ux%u",
-                 data->width, data->height);
+            
             data->texrender_failure_logged = true;
         }
         return;
@@ -2273,8 +2231,7 @@ void source_render(void *opaque, gs_effect_t *)
     if (caller_state_changed) {
         gs_rect internal_viewport{};
         gs_get_viewport(&internal_viewport);
-        blog(LOG_INFO, "\n[3D Model Source] INTERNAL RENDER VIEWPORT\n  x=%d y=%d width=%u height=%u",
-             internal_viewport.x, internal_viewport.y, internal_viewport.cx, internal_viewport.cy);
+        
     }
 
     // Keep the pixel-space target; VSModel now applies perspective before this orthographic canvas mapping.
@@ -2357,12 +2314,7 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_studio_reflection_intensity, data->studio_reflection_intensity);
 
     if (!data->lighting_diagnostics_logged) {
-        blog(LOG_INFO, "\n[3D Model Source] RENDER LIGHTING STATE\n  Main light ray direction (UI/world): (%.4f, %.4f, %.4f)\n  Main light intensity: %.4f\n  Ambient intensity: %.4f\n  Specular intensity: %.4f\n  Force lighting: %s\n  Environment texture loaded: %s\n  Environment intensity: %.4f\n  Point light intensity sent to shader: %.4f",
-             data->light_direction[0], data->light_direction[1], data->light_direction[2],
-             data->light_intensity, data->ambient_intensity, data->specular_intensity,
-             data->force_lighting ? "yes" : "no",
-             data->environment_texture ? "yes" : "no", data->environment_intensity,
-             data->point_light_enabled ? data->point_light_intensity : 0.0f);
+        
         log_lighting_normal_diagnostics(data);
     }
 
@@ -2399,20 +2351,7 @@ void source_render(void *opaque, gs_effect_t *)
         gs_effect_set_float(data->param_use_metallic_map, material.metallic_texture ? 1.0f : 0.0f);
         gs_effect_set_float(data->param_use_roughness_map, material.roughness_texture ? 1.0f : 0.0f);
         if (!data->shader_materials_logged) {
-            blog(LOG_INFO, "\n[3D Model Source] SHADER MATERIAL BINDING\n  Material: %s\n  Kd=(%.3f, %.3f, %.3f)\n  Ka present=%s\n  Ks present=%s value=(%.3f, %.3f, %.3f)\n  Pm=%.3f Pr=%.3f has_Pr=%s\n  Ns=%.2f has_Ns=%s illum=%d\n  Metallic map=%s Roughness map=%s Normal map=%s Diffuse map=%s",
-                 material.material.name.c_str(),
-                 material.material.diffuse[0], material.material.diffuse[1], material.material.diffuse[2],
-                 material.material.has_ambient ? "yes" : "no",
-                 material.material.has_specular ? "yes" : "no",
-                 material.material.specular[0], material.material.specular[1], material.material.specular[2],
-                 material.material.metallic, material.material.roughness,
-                 material.material.has_roughness ? "yes" : "no",
-                 material.material.shininess, material.material.has_shininess ? "yes" : "no",
-                 material.material.illumination_model,
-                 material.metallic_texture ? "loaded" : "none",
-                 material.roughness_texture ? "loaded" : "none",
-                 material.normal_texture ? "loaded" : "none",
-                 material.texture ? "loaded" : "none");
+            
         }
         gs_effect_set_texture(data->param_metallic_tex,
                               material.metallic_texture ? material.metallic_texture : data->fallback_texture);
@@ -2440,15 +2379,14 @@ void source_render(void *opaque, gs_effect_t *)
     }
 
     if (!model_pass && !data->effect_no_pass_logged) {
-        blog(LOG_ERROR, "\n[3D Model Source] MODEL SHADER PASS DID NOT DRAW\n  No Custom1 pass completed for any material.\n  Render materials: %zu\n  Total vertices: %u",
-             data->render_materials.size(), data->vertex_count);
+        
         data->effect_no_pass_logged = true;
     }
 
     gs_texture_t *texture = gs_texrender_get_texture(data->target);
     if (!texture) {
         if (!data->texture_missing_logged) {
-            blog(LOG_ERROR, "\n[3D Model Source] RENDER TARGET TEXTURE MISSING\n  gs_texrender_get_texture returned null after the model pass.");
+            
             data->texture_missing_logged = true;
         }
         gs_set_cull_mode(caller_cull_mode);
@@ -2456,8 +2394,7 @@ void source_render(void *opaque, gs_effect_t *)
     }
 
     if (!data->coordinate_diagnostics_logged) {
-        blog(LOG_INFO, "\n[3D Model Source] RENDER TARGET COORDINATES\n  Target dimensions: %ux%u\n  Source output dimensions: %ux%u\n  Viewport and model pass completed; readback will verify actual pixel coverage.",
-             data->width, data->height, data->width, data->height);
+        
         data->coordinate_diagnostics_logged = true;
     }
 
@@ -2473,15 +2410,14 @@ void source_render(void *opaque, gs_effect_t *)
         }
 
         if (!data->readback) {
-            blog(LOG_WARNING, "\n[3D Model Source] GPU READBACK UNAVAILABLE\n  Could not create staging surface (%ux%u).",
-                 data->width, data->height);
+            
             data->target_readback_logged = true;
         } else {
             gs_stage_texture(data->readback, texture);
             uint8_t *pixels = nullptr;
             uint32_t linesize = 0;
             if (!gs_stagesurface_map(data->readback, &pixels, &linesize)) {
-                blog(LOG_WARNING, "\n[3D Model Source] GPU READBACK MAP FAILED\n  Staging surface could not be mapped.");
+                
                 data->target_readback_logged = true;
             } else {
                 uint64_t nonzero_alpha = 0;
@@ -2520,29 +2456,7 @@ void source_render(void *opaque, gs_effect_t *)
                 }
                 gs_stagesurface_unmap(data->readback);
                 const uint64_t pixel_count = static_cast<uint64_t>(data->width) * data->height;
-                blog(LOG_INFO, "\n[3D Model Source] GPU RENDER-TARGET PIXEL DIAGNOSTICS\n  Target: %ux%u\n  Non-zero alpha pixels: %llu / %llu\n  Non-zero RGB pixels: %llu / %llu\n  RGB min: (%u, %u, %u)\n  RGB max: (%u, %u, %u)\n  Whole-target RGB average: (%.2f, %.2f, %.2f)\n  Visible-object RGB min: (%u, %u, %u)\n  Visible-object RGB max: (%u, %u, %u)\n  Visible-object RGB average: (%.2f, %.2f, %.2f)\n  Visible-object luminance average: %.2f / 255\n  Alpha bounds: x=%u..%u y=%u..%u",
-                     data->width, data->height,
-                     static_cast<unsigned long long>(nonzero_alpha),
-                     static_cast<unsigned long long>(pixel_count),
-                     static_cast<unsigned long long>(nonzero_rgb),
-                     static_cast<unsigned long long>(pixel_count),
-                     static_cast<unsigned>(min_r), static_cast<unsigned>(min_g), static_cast<unsigned>(min_b),
-                     static_cast<unsigned>(max_r), static_cast<unsigned>(max_g), static_cast<unsigned>(max_b),
-                     static_cast<double>(sum_r) / pixel_count,
-                     static_cast<double>(sum_g) / pixel_count,
-                     static_cast<double>(sum_b) / pixel_count,
-                     static_cast<unsigned>(nonzero_alpha ? object_min_r : 0),
-                     static_cast<unsigned>(nonzero_alpha ? object_min_g : 0),
-                     static_cast<unsigned>(nonzero_alpha ? object_min_b : 0),
-                     static_cast<unsigned>(object_max_r),
-                     static_cast<unsigned>(object_max_g),
-                     static_cast<unsigned>(object_max_b),
-                     nonzero_alpha ? static_cast<double>(object_sum_r) / nonzero_alpha : 0.0,
-                     nonzero_alpha ? static_cast<double>(object_sum_g) / nonzero_alpha : 0.0,
-                     nonzero_alpha ? static_cast<double>(object_sum_b) / nonzero_alpha : 0.0,
-                     nonzero_alpha ? (0.2126 * object_sum_r + 0.7152 * object_sum_g + 0.0722 * object_sum_b) / nonzero_alpha : 0.0,
-                     nonzero_alpha ? min_x : 0, nonzero_alpha ? max_x : 0,
-                     nonzero_alpha ? min_y : 0, nonzero_alpha ? max_y : 0);
+                
                 data->target_readback_logged = true;
             }
         }
@@ -2566,10 +2480,10 @@ void source_render(void *opaque, gs_effect_t *)
     }
 
     if (output_pass && !data->render_success_logged) {
-        blog(LOG_INFO, "\n[3D Model Source] FINAL OUTPUT PASS SUCCESS\n  Draw pass sampled the model render target and submitted the output sprite.");
+        
         data->render_success_logged = true;
     } else if (!output_pass && !data->effect_no_pass_logged) {
-        blog(LOG_ERROR, "\n[3D Model Source] FINAL OUTPUT PASS FAILED\n  Draw technique did not execute.");
+        
         data->effect_no_pass_logged = true;
     }
 
