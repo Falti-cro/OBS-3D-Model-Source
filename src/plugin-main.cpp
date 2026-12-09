@@ -1947,10 +1947,15 @@ void source_update(void *opaque, obs_data_t *settings)
     // Preserve the loaded model for a normal Defaults reset, but never override
     // an explicit Undo/Redo snapshot: restoring an empty path must unload it.
     if (!restoring_snapshot && new_path.empty() && !data->path.empty()) {
-
         new_path = data->path;
         obs_data_set_string(settings, "obj_path", data->path.c_str());
     }
+
+    // Keep the currently selected model as the Defaults value as well.
+    // OBS' built-in Defaults action applies per-source defaults before calling
+    // source_update; without this, the file selector is visually cleared.
+    if (!new_path.empty())
+        obs_data_set_default_string(settings, "obj_path", new_path.c_str());
 
     const bool path_changed = new_path != data->path;
 
@@ -2691,11 +2696,10 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "camera_fov", 53.13);
     obs_data_set_default_double(settings, "camera_pan_x", 0.0);
     obs_data_set_default_double(settings, "camera_pan_y", 0.0);
-    // Ray direction points away from the light source. Negative Z places
-    // the default key light in front of the model for the default camera.
-    obs_data_set_default_double(settings, "light_x", 0.4);
-    obs_data_set_default_double(settings, "light_y", -0.7);
-    obs_data_set_default_double(settings, "light_z", -0.6);
+    // Match the tested studio-light direction used for new sources.
+    obs_data_set_default_double(settings, "light_x", -0.63);
+    obs_data_set_default_double(settings, "light_y", -0.36);
+    obs_data_set_default_double(settings, "light_z", 0.78);
     obs_data_set_default_double(settings, "light_intensity", 4.0);
     obs_data_set_default_bool(settings, "point_light_enabled", false);
     obs_data_set_default_double(settings, "point_light_x", 0.0);
