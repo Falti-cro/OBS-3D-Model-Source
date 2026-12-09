@@ -671,7 +671,7 @@ protected:
             if (active_button_ == Qt::LeftButton) {
                 const double previewWidth = std::max(1, preview_->width());
                 const double previewHeight = std::max(1, preview_->height());
-                const double yawDegreesPerPixel = 720.0 / previewWidth;
+                const double yawDegreesPerPixel = 180.0 / (0.45 * previewWidth);
                 const double pitchDegreesPerPixel = 85.0 / (0.375 * previewHeight);
                 constexpr double maxPitch = 85.0;
                 const double pitch = std::clamp(
