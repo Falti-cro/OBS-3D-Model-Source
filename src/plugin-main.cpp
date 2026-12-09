@@ -184,6 +184,7 @@ struct ModelSource {
     bool target_readback_logged = false;
     bool coordinate_diagnostics_logged = false;
     bool lighting_diagnostics_logged = false;
+    bool shader_materials_logged = false;
     bool caller_state_logged = false;
     gs_rect last_caller_viewport{};
     matrix4 last_caller_matrix{};
@@ -1657,7 +1658,10 @@ bool load_model(ModelSource *data)
     blog(LOG_INFO, "\n[3D Model Source] MODEL LOAD PIPELINE START\n  Source: %s\n  OBJ: %s",
          data ? data->source_name.c_str() : "(null)",
          data ? data->path.c_str() : "(null)");
-    if (data) data->lighting_diagnostics_logged = false;
+    if (data) {
+        data->lighting_diagnostics_logged = false;
+        data->shader_materials_logged = false;
+    }
     data->mesh = {};
     data->error.clear();
     data->vertex_count = 0;
@@ -2185,7 +2189,7 @@ void log_lighting_normal_diagnostics(ModelSource *data)
         max_ndotl = std::max(max_ndotl, ndotl);
     }
 
-    blog(LOG_INFO, "\\n[3D Model Source] LIGHT / NORMAL DIAGNOSTICS (CPU SAMPLE)\\n  Sampled vertices: %zu of %zu (stride %zu)\\n  Shader-equivalent surface-to-light vector: (%.4f, %.4f, %.4f)\\n  NdotL: min=%.4f max=%.4f average=%.4f\\n  Samples receiving direct main light: %zu\\n  Samples receiving no direct main light: %zu\\n  Facing camera (NdotV > 0): %zu\\n  Facing away from camera: %zu\\n  Zero-length normals: %zu\\n  NOTE: This is a vertex sample, not a per-pixel GPU readback.",
+    blog(LOG_INFO, "\n[3D Model Source] LIGHT / NORMAL DIAGNOSTICS (CPU SAMPLE)\n  Sampled vertices: %zu of %zu (stride %zu)\n  Shader-equivalent surface-to-light vector: (%.4f, %.4f, %.4f)\n  NdotL: min=%.4f max=%.4f average=%.4f\n  Samples receiving direct main light: %zu\n  Samples receiving no direct main light: %zu\n  Facing camera (NdotV > 0): %zu\n  Facing away from camera: %zu\n  Zero-length normals: %zu\n  NOTE: This is a vertex sample, not a per-pixel GPU readback.",
          sampled, data->mesh.vertices.size(), stride, lx, ly, lz,
          sampled ? min_ndotl : 0.0f, sampled ? max_ndotl : 0.0f,
          sampled ? static_cast<float>(sum_ndotl / sampled) : 0.0f,
@@ -2329,7 +2333,7 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_environment_intensity, data->environment_intensity);
 
     if (!data->lighting_diagnostics_logged) {
-        blog(LOG_INFO, "\\n[3D Model Source] RENDER LIGHTING STATE\\n  Main light ray direction (UI/world): (%.4f, %.4f, %.4f)\\n  Main light intensity: %.4f\\n  Ambient intensity: %.4f\\n  Specular intensity: %.4f\\n  Force lighting: %s\\n  Environment texture loaded: %s\\n  Environment intensity: %.4f\\n  Point light intensity sent to shader: %.4f",
+        blog(LOG_INFO, "\n[3D Model Source] RENDER LIGHTING STATE\n  Main light ray direction (UI/world): (%.4f, %.4f, %.4f)\n  Main light intensity: %.4f\n  Ambient intensity: %.4f\n  Specular intensity: %.4f\n  Force lighting: %s\n  Environment texture loaded: %s\n  Environment intensity: %.4f\n  Point light intensity sent to shader: %.4f",
              data->light_direction[0], data->light_direction[1], data->light_direction[2],
              data->light_intensity, data->ambient_intensity, data->specular_intensity,
              data->force_lighting ? "yes" : "no",
@@ -2370,8 +2374,8 @@ void source_render(void *opaque, gs_effect_t *)
         gs_effect_set_float(data->param_roughness, material.material.roughness);
         gs_effect_set_float(data->param_use_metallic_map, material.metallic_texture ? 1.0f : 0.0f);
         gs_effect_set_float(data->param_use_roughness_map, material.roughness_texture ? 1.0f : 0.0f);
-        if (!data->lighting_diagnostics_logged || !model_pass) {
-            blog(LOG_INFO, "\\n[3D Model Source] SHADER MATERIAL BINDING\\n  Material: %s\\n  Kd=(%.3f, %.3f, %.3f)\\n  Ka present=%s\\n  Ks present=%s value=(%.3f, %.3f, %.3f)\\n  Pm=%.3f Pr=%.3f has_Pr=%s\\n  Ns=%.2f has_Ns=%s illum=%d\\n  Metallic map=%s Roughness map=%s Normal map=%s Diffuse map=%s",
+        if (!data->shader_materials_logged) {
+            blog(LOG_INFO, "\n[3D Model Source] SHADER MATERIAL BINDING\n  Material: %s\n  Kd=(%.3f, %.3f, %.3f)\n  Ka present=%s\n  Ks present=%s value=(%.3f, %.3f, %.3f)\n  Pm=%.3f Pr=%.3f has_Pr=%s\n  Ns=%.2f has_Ns=%s illum=%d\n  Metallic map=%s Roughness map=%s Normal map=%s Diffuse map=%s",
                  material.material.name.c_str(),
                  material.material.diffuse[0], material.material.diffuse[1], material.material.diffuse[2],
                  material.material.has_ambient ? "yes" : "no",
@@ -2396,6 +2400,7 @@ void source_render(void *opaque, gs_effect_t *)
             model_pass = true;
         }
     }
+    data->shader_materials_logged = true;
     draw_perspective_guides(data);
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
@@ -2474,7 +2479,7 @@ void source_render(void *opaque, gs_effect_t *)
                 }
                 gs_stagesurface_unmap(data->readback);
                 const uint64_t pixel_count = static_cast<uint64_t>(data->width) * data->height;
-                blog(LOG_INFO, "\\n[3D Model Source] GPU RENDER-TARGET PIXEL DIAGNOSTICS\\n  Target: %ux%u\\n  Non-zero alpha pixels: %llu / %llu\\n  Non-zero RGB pixels: %llu / %llu\\n  RGB min: (%u, %u, %u)\\n  RGB max: (%u, %u, %u)\\n  RGB average: (%.2f, %.2f, %.2f)\\n  Alpha bounds: x=%u..%u y=%u..%u",
+                blog(LOG_INFO, "\n[3D Model Source] GPU RENDER-TARGET PIXEL DIAGNOSTICS\n  Target: %ux%u\n  Non-zero alpha pixels: %llu / %llu\n  Non-zero RGB pixels: %llu / %llu\n  RGB min: (%u, %u, %u)\n  RGB max: (%u, %u, %u)\n  RGB average: (%.2f, %.2f, %.2f)\n  Alpha bounds: x=%u..%u y=%u..%u",
                      data->width, data->height,
                      static_cast<unsigned long long>(nonzero_alpha),
                      static_cast<unsigned long long>(pixel_count),
