@@ -623,179 +623,119 @@ private:
 void begin_slider_edit(const std::string &source_name);
 void finish_slider_edit(const std::string &source_name);
 
-// Captures mouse gestures over the real OBS properties preview. It never
-// renders a model itself: every gesture updates the source settings, and OBS
-// redraws the same source through its normal rendering pipeline.
-class CameraInteractionOverlay final : public QWidget {
+// Handles camera gestures on the actual OBS preview widget. Using an event
+// filter avoids a separate transparent top-level window competing with the
+// native OBSQTDisplay for mouse input.
+class CameraInteractionEventFilter final : public QObject {
 public:
-    CameraInteractionOverlay(ModelSource *source, QWidget *preview, QWidget *dialog)
-        : QWidget(dialog), source_(source), preview_(preview)
+    CameraInteractionEventFilter(ModelSource *source, QWidget *preview, QObject *parent)
+        : QObject(parent), source_(source), preview_(preview)
     {
-        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
-                       Qt::WindowDoesNotAcceptFocus);
-        setObjectName(QStringLiteral("3dModelCameraInteractionOverlay"));
-        setAttribute(Qt::WA_TranslucentBackground);
-        setAttribute(Qt::WA_NoSystemBackground);
-        setAutoFillBackground(false);
-        setStyleSheet(QStringLiteral("background: transparent;"));
-        setMouseTracking(true);
-        setCursor(Qt::OpenHandCursor);
-
-        auto *timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this]() {
-            if (preview_ && preview_->isVisible()) {
-                if (size() != preview_->size())
-                    setFixedSize(preview_->size());
-                const QPoint target = preview_->mapToGlobal(QPoint(0, 0));
-                if (pos() != target)
-                    move(target);
-                if (!isVisible()) {
-                    show();
-                    raise();
-                }
-            } else if (isVisible()) {
-                hide();
-            }
-        });
-        timer->start(33);
-    }
-
-    ~CameraInteractionOverlay() override
-    {
-        finishInteraction();
+        setObjectName(QStringLiteral("3dModelCameraInteractionEventFilter"));
     }
 
 protected:
-    void paintEvent(QPaintEvent *) override
+    bool eventFilter(QObject *watched, QEvent *event) override
     {
-        // Intentionally empty. The previous Qt floor overlay projected every
-        // mesh triangle into a CPU image mask 30 times per second. That was
-        // expensive and did not provide correct depth occlusion. Keep this
-        // input overlay lightweight until the floor is implemented in a
-        // dedicated preview render pass with a real depth buffer.
-    }
+        if (watched != preview_ || !preview_ || !source_ || !source_->source)
+            return QObject::eventFilter(watched, event);
 
-    void mousePressEvent(QMouseEvent *event) override
-    {
-        if (event->button() != Qt::LeftButton &&
-            event->button() != Qt::RightButton &&
-            event->button() != Qt::MiddleButton) {
-            QWidget::mousePressEvent(event);
-            return;
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() != Qt::LeftButton &&
+                mouse->button() != Qt::RightButton &&
+                mouse->button() != Qt::MiddleButton)
+                return QObject::eventFilter(watched, event);
+
+            active_button_ = mouse->button();
+            last_position_ = mouse->position().toPoint();
+            begin_slider_edit(source_->source_name);
+            preview_->grabMouse();
+            return true;
         }
 
-        if (!source_ || !source_->source) {
-            event->ignore();
-            return;
-        }
+        if (event->type() == QEvent::MouseMove) {
+            if (active_button_ == Qt::NoButton)
+                return QObject::eventFilter(watched, event);
 
-        active_button_ = event->button();
-        last_position_ = event->position().toPoint();
-        begin_slider_edit(source_->source_name);
-        setCursor(Qt::ClosedHandCursor);
-        grabMouse();
-        event->accept();
-    }
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            const QPoint current = mouse->position().toPoint();
+            const QPoint delta = current - last_position_;
+            last_position_ = current;
+            if (delta.isNull())
+                return true;
 
-    void mouseMoveEvent(QMouseEvent *event) override
-    {
-        if (active_button_ == Qt::NoButton || !source_ || !source_->source) {
-            event->accept();
-            return;
-        }
+            constexpr double movementSensitivity = 0.75;
+            constexpr double tiltSensitivity = 0.35;
 
-        const QPoint current = event->position().toPoint();
-        const QPoint delta = current - last_position_;
-        last_position_ = current;
-        if (delta.isNull()) {
-            event->accept();
-            return;
-        }
-
-        constexpr double movementSensitivity = 0.75;
-        constexpr double tiltSensitivity = 0.35;
-
-        if (active_button_ == Qt::LeftButton) {
-            // Map the drag to the preview dimensions: half the preview width
-            // equals one full yaw turn; 37.5% of its height equals 85 degrees
-            // of pitch. Mouse capture preserves the gesture outside the widget.
-            const double previewWidth = std::max(1, width());
-            const double previewHeight = std::max(1, height());
-            const double yawDegreesPerPixel = 720.0 / previewWidth;
-            const double pitchDegreesPerPixel = 85.0 / (0.375 * previewHeight);
-            constexpr double maxPitch = 85.0;
-            const double pitch = std::clamp(
-                static_cast<double>(source_->camera_orbit_x) +
-                    delta.y() * pitchDegreesPerPixel,
-                -maxPitch, maxPitch);
-            const double yaw = std::remainder(
-                static_cast<double>(source_->camera_orbit_y) -
-                    delta.x() * yawDegreesPerPixel,
-                360.0);
-            applyValues({{"camera_orbit_x", pitch},
-                         {"camera_orbit_y", yaw}});
-        } else if (active_button_ == Qt::RightButton) {
-            const double panX = std::clamp(
-                static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
-                -500.0, 500.0);
-            if (event->modifiers() & Qt::ShiftModifier) {
-                const double tilt = std::clamp(
-                    static_cast<double>(source_->camera_tilt) -
-                        delta.y() * tiltSensitivity,
-                    -90.0, 90.0);
-                applyValues({{"camera_pan_x", panX}, {"camera_tilt", tilt}});
-            } else {
-                const double cameraHeight = std::clamp(
-                    static_cast<double>(source_->camera_height) -
-                        delta.y() * movementSensitivity,
+            if (active_button_ == Qt::LeftButton) {
+                const double previewWidth = std::max(1, preview_->width());
+                const double previewHeight = std::max(1, preview_->height());
+                const double yawDegreesPerPixel = 720.0 / previewWidth;
+                const double pitchDegreesPerPixel = 85.0 / (0.375 * previewHeight);
+                constexpr double maxPitch = 85.0;
+                const double pitch = std::clamp(
+                    static_cast<double>(source_->camera_orbit_x) +
+                        delta.y() * pitchDegreesPerPixel,
+                    -maxPitch, maxPitch);
+                const double yaw = std::remainder(
+                    static_cast<double>(source_->camera_orbit_y) -
+                        delta.x() * yawDegreesPerPixel,
+                    360.0);
+                applyValues({{"camera_orbit_x", pitch},
+                             {"camera_orbit_y", yaw}});
+            } else if (active_button_ == Qt::RightButton) {
+                const double panX = std::clamp(
+                    static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
                     -500.0, 500.0);
-                applyValues({{"camera_pan_x", panX},
-                             {"camera_height", cameraHeight}});
+                if (mouse->modifiers() & Qt::ShiftModifier) {
+                    const double tilt = std::clamp(
+                        static_cast<double>(source_->camera_tilt) -
+                            delta.y() * tiltSensitivity,
+                        -90.0, 90.0);
+                    applyValues({{"camera_pan_x", panX}, {"camera_tilt", tilt}});
+                } else {
+                    const double cameraHeight = std::clamp(
+                        static_cast<double>(source_->camera_height) -
+                            delta.y() * movementSensitivity,
+                        -500.0, 500.0);
+                    applyValues({{"camera_pan_x", panX},
+                                 {"camera_height", cameraHeight}});
+                }
+            } else if (active_button_ == Qt::MiddleButton) {
+                const double panX = std::clamp(
+                    static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
+                    -500.0, 500.0);
+                const double panY = std::clamp(
+                    static_cast<double>(source_->camera_pan_y) - delta.y() * movementSensitivity,
+                    -500.0, 500.0);
+                applyValues({{"camera_pan_x", panX}, {"camera_pan_y", panY}});
             }
-        } else if (active_button_ == Qt::MiddleButton) {
-            const double panX = std::clamp(
-                static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
-                -500.0, 500.0);
-            const double panY = std::clamp(
-                static_cast<double>(source_->camera_pan_y) - delta.y() * movementSensitivity,
-                -500.0, 500.0);
-            applyValues({{"camera_pan_x", panX}, {"camera_pan_y", panY}});
+            return true;
         }
 
-        event->accept();
-    }
-
-    void mouseReleaseEvent(QMouseEvent *event) override
-    {
-        if (event->button() == active_button_) {
-            finishInteraction();
-            event->accept();
-            return;
-        }
-        QWidget::mouseReleaseEvent(event);
-    }
-
-    void wheelEvent(QWheelEvent *event) override
-    {
-        if (!source_ || !source_->source || event->angleDelta().y() == 0) {
-            event->ignore();
-            return;
+        if (event->type() == QEvent::MouseButtonRelease) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == active_button_) {
+                finishInteraction();
+                return true;
+            }
         }
 
-        begin_slider_edit(source_->source_name);
-        const double factor = std::pow(1.0015, event->angleDelta().y());
-        const double zoom = std::clamp(
-            static_cast<double>(source_->camera_zoom) * factor, 0.10, 5.0);
-        applyValues({{"camera_zoom", zoom}});
-        finish_slider_edit(source_->source_name);
-        event->accept();
-    }
+        if (event->type() == QEvent::Wheel) {
+            auto *wheel = static_cast<QWheelEvent *>(event);
+            if (wheel->angleDelta().y() == 0)
+                return QObject::eventFilter(watched, event);
+            begin_slider_edit(source_->source_name);
+            const double factor = std::pow(1.0015, wheel->angleDelta().y());
+            const double zoom = std::clamp(
+                static_cast<double>(source_->camera_zoom) * factor, 0.10, 5.0);
+            applyValues({{"camera_zoom", zoom}});
+            finish_slider_edit(source_->source_name);
+            return true;
+        }
 
-    void leaveEvent(QEvent *event) override
-    {
-        if (active_button_ == Qt::NoButton)
-            setCursor(Qt::OpenHandCursor);
-        QWidget::leaveEvent(event);
+        return QObject::eventFilter(watched, event);
     }
 
 private:
@@ -803,14 +743,11 @@ private:
     {
         if (!source_ || !source_->source)
             return;
-
         obs_data_t *settings = obs_source_get_settings(source_->source);
         if (!settings)
             return;
-
         for (const auto &value : values)
             obs_data_set_double(settings, value.first, value.second);
-
         obs_source_update(source_->source, settings);
         obs_data_release(settings);
     }
@@ -819,12 +756,10 @@ private:
     {
         if (active_button_ == Qt::NoButton)
             return;
-
         const std::string sourceName = source_ ? source_->source_name : std::string();
         active_button_ = Qt::NoButton;
-        if (QWidget::mouseGrabber() == this)
-            releaseMouse();
-        setCursor(Qt::OpenHandCursor);
+        if (preview_ && QWidget::mouseGrabber() == preview_)
+            preview_->releaseMouse();
         finish_slider_edit(sourceName);
     }
 
@@ -833,6 +768,7 @@ private:
     Qt::MouseButton active_button_ = Qt::NoButton;
     QPoint last_position_;
 };
+
 void install_light_direction_overlay(ModelSource *source)
 {
     if (!source || !QApplication::instance()) return;
@@ -873,14 +809,12 @@ void install_light_direction_overlay(ModelSource *source)
             pointOverlay->show();
             pointOverlay->raise();
 
-            auto *cameraOverlay = dialog->findChild<CameraInteractionOverlay *>(
-                QStringLiteral("3dModelCameraInteractionOverlay"), Qt::FindDirectChildrenOnly);
-            if (!cameraOverlay)
-                cameraOverlay = new CameraInteractionOverlay(source, display, dialog);
-            cameraOverlay->setFixedSize(display->size());
-            cameraOverlay->move(display->mapToGlobal(QPoint(0, 0)));
-            cameraOverlay->show();
-            cameraOverlay->raise();
+            auto *cameraFilter = dialog->findChild<CameraInteractionEventFilter *>(
+                QStringLiteral("3dModelCameraInteractionEventFilter"));
+            if (!cameraFilter) {
+                cameraFilter = new CameraInteractionEventFilter(source, display, dialog);
+                display->installEventFilter(cameraFilter);
+            }
             return;
         }
     });
