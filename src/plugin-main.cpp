@@ -185,6 +185,7 @@ struct ModelSource {
     bool coordinate_diagnostics_logged = false;
     bool lighting_diagnostics_logged = false;
     bool shader_materials_logged = false;
+    bool texture_missing_logged = false;
     bool caller_state_logged = false;
     gs_rect last_caller_viewport{};
     matrix4 last_caller_matrix{};
@@ -2235,8 +2236,9 @@ void source_render(void *opaque, gs_effect_t *)
         std::memcmp(&caller_viewport, &data->last_caller_viewport, sizeof(gs_rect)) != 0 ||
         std::memcmp(&caller_matrix, &data->last_caller_matrix, sizeof(matrix4)) != 0;
     if (caller_state_changed) {
-
-
+        blog(LOG_INFO, "\n[3D Model Source] CALLER GRAPHICS STATE\n  Viewport: x=%d y=%d width=%u height=%u\n  Cull mode: %d\n  Target size: %ux%u",
+             caller_viewport.x, caller_viewport.y, caller_viewport.cx, caller_viewport.cy,
+             static_cast<int>(caller_cull_mode), data->width, data->height);
         data->last_caller_viewport = caller_viewport;
         data->last_caller_matrix = caller_matrix;
         data->caller_state_logged = true;
@@ -2245,7 +2247,8 @@ void source_render(void *opaque, gs_effect_t *)
     gs_texrender_reset(data->target);
     if (!gs_texrender_begin(data->target, data->width, data->height)) {
         if (!data->texrender_failure_logged) {
-
+            blog(LOG_ERROR, "\n[3D Model Source] RENDER-TARGET BEGIN FAILED\n  Requested target: %ux%u",
+                 data->width, data->height);
             data->texrender_failure_logged = true;
         }
         return;
@@ -2254,7 +2257,8 @@ void source_render(void *opaque, gs_effect_t *)
     if (caller_state_changed) {
         gs_rect internal_viewport{};
         gs_get_viewport(&internal_viewport);
-
+        blog(LOG_INFO, "\n[3D Model Source] INTERNAL RENDER VIEWPORT\n  x=%d y=%d width=%u height=%u",
+             internal_viewport.x, internal_viewport.y, internal_viewport.cx, internal_viewport.cy);
     }
 
     // Keep the pixel-space target; VSModel now applies perspective before this orthographic canvas mapping.
@@ -2419,18 +2423,24 @@ void source_render(void *opaque, gs_effect_t *)
     }
 
     if (!model_pass && !data->effect_no_pass_logged) {
-
+        blog(LOG_ERROR, "\n[3D Model Source] MODEL SHADER PASS DID NOT DRAW\n  No Custom1 pass completed for any material.\n  Render materials: %zu\n  Total vertices: %u",
+             data->render_materials.size(), data->vertex_count);
         data->effect_no_pass_logged = true;
     }
 
     gs_texture_t *texture = gs_texrender_get_texture(data->target);
     if (!texture) {
+        if (!data->texture_missing_logged) {
+            blog(LOG_ERROR, "\n[3D Model Source] RENDER TARGET TEXTURE MISSING\n  gs_texrender_get_texture returned null after the model pass.");
+            data->texture_missing_logged = true;
+        }
         gs_set_cull_mode(caller_cull_mode);
         return;
     }
 
     if (!data->coordinate_diagnostics_logged) {
-
+        blog(LOG_INFO, "\n[3D Model Source] RENDER TARGET COORDINATES\n  Target dimensions: %ux%u\n  Source output dimensions: %ux%u\n  Viewport and model pass completed; readback will verify actual pixel coverage.",
+             data->width, data->height, data->width, data->height);
         data->coordinate_diagnostics_logged = true;
     }
 
@@ -2446,14 +2456,15 @@ void source_render(void *opaque, gs_effect_t *)
         }
 
         if (!data->readback) {
-
+            blog(LOG_WARNING, "\n[3D Model Source] GPU READBACK UNAVAILABLE\n  Could not create staging surface (%ux%u).",
+                 data->width, data->height);
             data->target_readback_logged = true;
         } else {
             gs_stage_texture(data->readback, texture);
             uint8_t *pixels = nullptr;
             uint32_t linesize = 0;
             if (!gs_stagesurface_map(data->readback, &pixels, &linesize)) {
-
+                blog(LOG_WARNING, "\n[3D Model Source] GPU READBACK MAP FAILED\n  Staging surface could not be mapped.");
                 data->target_readback_logged = true;
             } else {
                 uint64_t nonzero_alpha = 0;
@@ -2517,10 +2528,10 @@ void source_render(void *opaque, gs_effect_t *)
     }
 
     if (output_pass && !data->render_success_logged) {
-
+        blog(LOG_INFO, "\n[3D Model Source] FINAL OUTPUT PASS SUCCESS\n  Draw pass sampled the model render target and submitted the output sprite.");
         data->render_success_logged = true;
     } else if (!output_pass && !data->effect_no_pass_logged) {
-
+        blog(LOG_ERROR, "\n[3D Model Source] FINAL OUTPUT PASS FAILED\n  Draw technique did not execute.");
         data->effect_no_pass_logged = true;
     }
 
