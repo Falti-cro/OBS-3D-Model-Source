@@ -112,12 +112,12 @@ ModelOutput VSModel(VertexInput v) {
 
     // Camera orbit is applied after the model's own rotation. The model stays
     // centered while the view direction changes.
-    float cox = sin(camera_orbit_x);
-    float coxc = cos(camera_orbit_x);
-    p = float3(p.x, p.y * coxc - p.z * cox, p.y * cox + p.z * coxc);
     float coy = sin(camera_orbit_y);
     float coyc = cos(camera_orbit_y);
     p = float3(p.x * coyc + p.z * coy, p.y, -p.x * coy + p.z * coyc);
+    float cox = sin(camera_orbit_x);
+    float coxc = cos(camera_orbit_x);
+    p = float3(p.x, p.y * coxc - p.z * cox, p.y * cox + p.z * coxc);
 
     // Camera pitch rotates the camera-space view around its X axis.
     float st = sin(camera_tilt);
@@ -147,8 +147,8 @@ ModelOutput VSModel(VertexInput v) {
     // Correct inverse-transpose handling for non-uniform object scale.
     float3 n = v.normal / max(float3(scale_x, scale_y, scale_z), float3(0.0001, 0.0001, 0.0001));
     n = RotateByQuaternion(n, model_orientation);
-    n = float3(n.x, n.y * coxc - n.z * cox, n.y * cox + n.z * coxc);
     n = float3(n.x * coyc + n.z * coy, n.y, -n.x * coy + n.z * coyc);
+    n = float3(n.x, n.y * coxc - n.z * cox, n.y * cox + n.z * coxc);
     n = float3(n.x, n.y * ct - n.z * st, n.y * st + n.z * ct);
     o.normal = n;
 
