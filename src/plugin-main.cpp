@@ -247,6 +247,8 @@ struct ModelSource {
     float position[3] = {0.0f, 0.0f, 0.0f};
     float rotation[3] = {0.0f, 0.0f, 0.0f};
     ModelQuaternion orientation{};
+    ModelQuaternion settings_orientation{};
+    float settings_rotation[3] = {0.0f, 0.0f, 0.0f};
     float scale[3] = {1.0f, 1.0f, 1.0f};
     std::atomic<bool> autorotate_enabled[3] = {false, false, false};
     float autorotate_speed[3] = {1.0f, 1.0f, 1.0f};
@@ -2268,6 +2270,9 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->autorotate_speed[i] = static_cast<float>(obs_data_get_double(settings, speed_key));
     }
     data->orientation = quaternion_from_settings(settings, data->rotation);
+    data->settings_orientation = data->orientation;
+    for (int axis = 0; axis < 3; ++axis)
+        data->settings_rotation[axis] = data->rotation[axis];
     write_quaternion_settings(settings, data->orientation);
 
     const char *hotkey_names[] = {"obs_3d_model_source.autorotate_x", "obs_3d_model_source.autorotate_y", "obs_3d_model_source.autorotate_z"};
@@ -2510,7 +2515,10 @@ void source_update(void *opaque, obs_data_t *settings)
     data->studio_reflection_intensity = static_cast<float>(obs_data_get_double(settings, "studio_reflection_intensity"));
     const float old_position[3] = {data->position[0], data->position[1], data->position[2]};
     const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
-    const ModelQuaternion old_orientation = data->orientation;
+    const float old_settings_rotation[3] = {
+        data->settings_rotation[0], data->settings_rotation[1], data->settings_rotation[2]
+    };
+    const ModelQuaternion old_orientation = data->settings_orientation;
     const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
     const float old_camera[8] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_fov, data->camera_pan_x, data->camera_pan_y, data->camera_height, data->camera_tilt};
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
@@ -2557,9 +2565,9 @@ void source_update(void *opaque, obs_data_t *settings)
     }
 
     const bool euler_changed =
-        old_rotation[0] != data->rotation[0] ||
-        old_rotation[1] != data->rotation[1] ||
-        old_rotation[2] != data->rotation[2];
+        old_settings_rotation[0] != data->rotation[0] ||
+        old_settings_rotation[1] != data->rotation[1] ||
+        old_settings_rotation[2] != data->rotation[2];
     const char *orientation_keys[] = {
         "orientation_w", "orientation_x", "orientation_y", "orientation_z"
     };
@@ -2586,9 +2594,19 @@ void source_update(void *opaque, obs_data_t *settings)
     } else if (euler_changed || !has_saved_orientation) {
         data->orientation = quaternion_from_euler_degrees(data->rotation);
     } else {
-        data->orientation = normalize_quaternion(old_orientation);
+        // No rotation control changed. Keep the live quaternion (which may
+        // have advanced through autorotation) instead of restoring stale
+        // serialized Euler values during an unrelated settings update.
+        data->rotation[0] = old_rotation[0];
+        data->rotation[1] = old_rotation[1];
+        data->rotation[2] = old_rotation[2];
     }
     write_quaternion_settings(settings, data->orientation);
+    for (int axis = 0; axis < 3; ++axis)
+        data->settings_rotation[axis] = static_cast<float>(
+            obs_data_get_double(settings, axis == 0 ? "rotation_x" :
+                                         axis == 1 ? "rotation_y" : "rotation_z"));
+    data->settings_orientation = data->orientation;
 
     bool transform_changed = quaternion_changed || euler_changed;
     const char *axis[] = {"X", "Y", "Z"};
@@ -2715,13 +2733,25 @@ void source_render(void *opaque, gs_effect_t *)
         double elapsed = std::chrono::duration<double>(now - data->last_render_time).count();
         // Avoid a large angle jump after OBS has stopped rendering this source.
         elapsed = std::clamp(elapsed, 0.0, 0.25);
-        for (int i = 0; i < 3; ++i) {
-            if (data->autorotate_enabled[i].load()) {
-                data->rotation[i] += data->autorotate_speed[i] * 360.0f * static_cast<float>(elapsed / 60.0);
-                data->rotation[i] = std::fmod(data->rotation[i], 360.0f);
-                if (data->rotation[i] < 0.0f) data->rotation[i] += 360.0f;
-            }
+        constexpr double degreesToRadians = 0.01745329251994329577;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!data->autorotate_enabled[axis].load())
+                continue;
+            const double angle = data->autorotate_speed[axis] * 360.0 *
+                                 (elapsed / 60.0) * degreesToRadians * 0.5;
+            ModelQuaternion delta;
+            delta.w = std::cos(angle);
+            const double sine = std::sin(angle);
+            if (axis == 0) delta.x = sine;
+            else if (axis == 1) delta.y = sine;
+            else delta.z = sine;
+            // Autorotation is around fixed world axes, composed onto the
+            // current orientation. It never decomposes through Euler angles.
+            data->orientation = multiply_quaternion(delta, data->orientation);
         }
+        const auto euler = euler_degrees_from_quaternion(data->orientation);
+        for (int axis = 0; axis < 3; ++axis)
+            data->rotation[axis] = static_cast<float>(euler[axis]);
     }
     data->last_render_time = now;
     data->has_last_render_time = true;
