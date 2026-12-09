@@ -735,11 +735,11 @@ protected:
 
             // The OBSQTDisplay also contains letterboxing. Only begin a
             // camera gesture when the pointer is over the actual fitted model image.
-            // Use screen coordinates and explicitly map them into this
-            // source's Properties preview. Native OBS display surfaces can
-            // report event-local coordinates differently from ordinary widgets.
-            const QPointF localPosition = preview_->mapFromGlobal(
-                mouse->globalPosition().toPoint());
+            // eventFilter receives coordinates local to the OBSQTDisplay
+            // watched above. Keep all gesture measurements in this widget's
+            // coordinate space; global coordinates belong to OBS/window space
+            // on some native display configurations and distort X/Y scaling.
+            const QPointF localPosition = mouse->position();
             if (!getPreviewImageRect().contains(localPosition))
                 return QObject::eventFilter(watched, event);
 
@@ -755,8 +755,7 @@ protected:
                 return QObject::eventFilter(watched, event);
 
             auto *mouse = static_cast<QMouseEvent *>(event);
-            const QPoint current = preview_->mapFromGlobal(
-                mouse->globalPosition().toPoint());
+            const QPoint current = mouse->position().toPoint();
             const QPoint delta = current - last_position_;
             last_position_ = current;
             if (delta.isNull())
@@ -813,8 +812,7 @@ protected:
 
         if (event->type() == QEvent::Wheel) {
             auto *wheel = static_cast<QWheelEvent *>(event);
-            const QPointF localPosition = preview_->mapFromGlobal(
-                wheel->globalPosition().toPoint());
+            const QPointF localPosition = wheel->position();
             if (!getPreviewImageRect().contains(localPosition) ||
                 wheel->angleDelta().y() == 0)
                 return QObject::eventFilter(watched, event);
