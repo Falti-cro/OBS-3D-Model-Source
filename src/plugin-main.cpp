@@ -8,6 +8,7 @@
 #include <QWidget>
 #include <QKeyEvent>
 #include <QSlider>
+#include <QSignalBlocker>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
@@ -987,23 +988,34 @@ private:
 
                 QLayoutItem *fieldItem = form->itemAt(row, QFormLayout::FieldRole);
                 QDoubleSpinBox *spin = nullptr;
+                QSlider *slider = nullptr;
                 if (fieldItem) {
                     if (QWidget *fieldWidget = fieldItem->widget()) {
                         spin = fieldWidget->findChild<QDoubleSpinBox *>();
+                        slider = fieldWidget->findChild<QSlider *>();
                     } else if (QLayout *fieldLayout = fieldItem->layout()) {
-                        for (int item = 0; item < fieldLayout->count() && !spin; ++item) {
+                        for (int item = 0; item < fieldLayout->count(); ++item) {
                             QWidget *child = fieldLayout->itemAt(item)->widget();
-                            if (child)
+                            if (!child)
+                                continue;
+                            if (!spin)
                                 spin = qobject_cast<QDoubleSpinBox *>(child);
+                            if (!slider)
+                                slider = qobject_cast<QSlider *>(child);
                         }
                     }
                 }
 
-                // OBS connects its float slider to the paired spin box.
-                // Updating the spin box therefore updates both controls and
-                // routes the final value through OBS' normal settings view.
-                if (spin)
-                    spin->setValue(std::round(values[axis]));
+                // Reflect the quaternion's Euler readout without feeding the
+                // rounded UI slider value back into the authoritative quaternion.
+                if (spin) {
+                    QSignalBlocker spinBlocker(spin);
+                    spin->setValue(values[axis]);
+                }
+                if (slider) {
+                    QSignalBlocker sliderBlocker(slider);
+                    slider->setValue(static_cast<int>(std::lround(values[axis])));
+                }
                 break;
             }
         }
