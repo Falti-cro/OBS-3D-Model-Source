@@ -2863,9 +2863,15 @@ void source_render(void *opaque, gs_effect_t *)
     float plz = data->point_light_position[2] * 180.0f * data->scale[2];
     rotate_vector_by_quaternion(plx, ply, plz, data->orientation);
     const float point_radians = 0.01745329251994329577f;
-    rotate_point(plx, ply, plz, data->camera_orbit_x * point_radians, 0);
-    rotate_point(plx, ply, plz, data->camera_orbit_y * point_radians, 1);
-    rotate_point(plx, ply, plz, data->camera_tilt * point_radians, 0);
+    auto rotate_camera_axis = [&](float angle, int axis) {
+        const float sn = std::sin(angle), cs = std::cos(angle);
+        if (axis == 0) { const float ny = ply * cs - plz * sn; plz = ply * sn + plz * cs; ply = ny; }
+        else if (axis == 1) { const float nx = plx * cs + plz * sn; plz = -plx * sn + plz * cs; plx = nx; }
+        else { const float nx = plx * cs - ply * sn; ply = plx * sn + ply * cs; plx = nx; }
+    };
+    rotate_camera_axis(data->camera_orbit_x * point_radians, 0);
+    rotate_camera_axis(data->camera_orbit_y * point_radians, 1);
+    rotate_camera_axis(data->camera_tilt * point_radians, 0);
     ply -= data->camera_height;
     plx *= data->camera_zoom; ply *= data->camera_zoom;
     plz = plz * data->camera_zoom + data->position[2];
