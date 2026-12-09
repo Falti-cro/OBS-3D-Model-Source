@@ -1662,6 +1662,7 @@ bool load_model(ModelSource *data)
     if (data) {
         data->lighting_diagnostics_logged = false;
         data->shader_materials_logged = false;
+        data->texture_missing_logged = false;
     }
     data->mesh = {};
     data->error.clear();
@@ -2499,7 +2500,8 @@ void source_render(void *opaque, gs_effect_t *)
                      static_cast<unsigned long long>(pixel_count),
                      static_cast<unsigned long long>(nonzero_rgb),
                      static_cast<unsigned long long>(pixel_count),
-                     min_r, min_g, min_b, max_r, max_g, max_b,
+                     static_cast<unsigned>(min_r), static_cast<unsigned>(min_g), static_cast<unsigned>(min_b),
+                     static_cast<unsigned>(max_r), static_cast<unsigned>(max_g), static_cast<unsigned>(max_b),
                      static_cast<double>(sum_r) / pixel_count,
                      static_cast<double>(sum_g) / pixel_count,
                      static_cast<double>(sum_b) / pixel_count,
