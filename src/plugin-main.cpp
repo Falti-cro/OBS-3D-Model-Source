@@ -772,7 +772,6 @@ protected:
         if (active_button_ == Qt::LeftButton) {
             drag_orientation_ = {source_->orientation.w, source_->orientation.x,
                                  source_->orientation.y, source_->orientation.z};
-            last_trackball_point_ = trackballPoint(last_position_);
         }
         begin_slider_edit(source_->source_name);
         setCursor(Qt::ClosedHandCursor);
@@ -799,13 +798,19 @@ protected:
         constexpr double tiltSensitivity = 0.35;
 
         if (active_button_ == Qt::LeftButton) {
-            // Arcball: map pointer positions onto a virtual sphere, compute
-            // the exact rotation between them, and apply it immediately.
-            // There is deliberately no damping or post-release animation.
-            const Vec3 currentPoint = trackballPoint(current);
-            const Quaternion step = fromTo(last_trackball_point_, currentPoint);
+            // Two-axis orbit, like a conventional model viewer: horizontal
+            // movement yaws around the fixed world-up axis; vertical movement
+            // pitches around the fixed horizontal axis. There is no trackball
+            // roll, damping, or post-release animation.
+            constexpr double radiansPerPixel = 0.0065;
+            const double yawHalf = -delta.x() * radiansPerPixel * 0.5;
+            const double pitchHalf = -delta.y() * radiansPerPixel * 0.5;
+            const Quaternion yawStep{
+                std::cos(yawHalf), 0.0, std::sin(yawHalf), 0.0};
+            const Quaternion pitchStep{
+                std::cos(pitchHalf), std::sin(pitchHalf), 0.0, 0.0};
+            const Quaternion step = normalized(multiply(pitchStep, yawStep));
             drag_orientation_ = normalized(multiply(step, drag_orientation_));
-            last_trackball_point_ = currentPoint;
             applyValues({{"orientation_w", drag_orientation_.w},
                          {"orientation_x", drag_orientation_.x},
                          {"orientation_y", drag_orientation_.y},
@@ -923,7 +928,6 @@ private:
     QPointer<QWidget> preview_;
     Qt::MouseButton active_button_ = Qt::NoButton;
     QPoint last_position_;
-    Vec3 last_trackball_point_{};
     Quaternion drag_orientation_{};
 };
 void install_light_direction_overlay(ModelSource *source)
