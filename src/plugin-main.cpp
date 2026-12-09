@@ -592,10 +592,17 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
+        QPainter painter(this);
+
+        // A per-pixel-transparent top-level window is click-through wherever
+        // its alpha is zero on Windows. Keep the entire preview hit-testable
+        // with an effectively invisible alpha value; the visible help panel
+        // is painted normally on top.
+        painter.fillRect(rect(), QColor(0, 0, 0, 1));
+
         if (!preview_ || !preview_->isVisible())
             return;
 
-        QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QString help = QStringLiteral(
             "LEFT DRAG  Rotate     RIGHT DRAG  Height / Pan     "
