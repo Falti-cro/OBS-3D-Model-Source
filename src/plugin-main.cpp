@@ -731,7 +731,7 @@ protected:
 
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QString help = QStringLiteral(
-            "LEFT DRAG  Rotate freely     RIGHT DRAG  Height / Pan     "
+            "LEFT DRAG  Orbit     RIGHT DRAG  Height / Pan     "
             "SHIFT + RIGHT  Tilt     MIDDLE  Pan     WHEEL  Zoom");
         QFont font = painter.font();
         font.setPointSizeF(std::max(7.0, font.pointSizeF() - 1.0));
@@ -769,12 +769,6 @@ protected:
 
         active_button_ = event->button();
         last_position_ = event->position().toPoint();
-        if (active_button_ == Qt::LeftButton) {
-            drag_orientation_ = {source_->orientation.w, source_->orientation.x,
-                                 source_->orientation.y, source_->orientation.z};
-            drag_yaw_ = 0.0;
-            drag_pitch_ = 0.0;
-        }
         begin_slider_edit(source_->source_name);
         setCursor(Qt::ClosedHandCursor);
         grabMouse();
@@ -800,31 +794,21 @@ protected:
         constexpr double tiltSensitivity = 0.35;
 
         if (active_button_ == Qt::LeftButton) {
-            // Two-axis orbit, like a conventional model viewer: horizontal
-            // movement yaws around the fixed world-up axis; vertical movement
-            // pitches around the fixed horizontal axis. There is no trackball
-            // roll, damping, or post-release animation.
-            constexpr double radiansPerPixel = 0.0065;
-            constexpr double maxPitch = 1.5533430342749532; // 89 degrees
-            drag_yaw_ += delta.x() * radiansPerPixel;
-            drag_pitch_ = std::clamp(
-                drag_pitch_ + delta.y() * radiansPerPixel, -maxPitch, maxPitch);
-
-            // Rebuild the drag rotation from the gesture's accumulated yaw
-            // and pitch instead of composing tiny per-event rotations. This
-            // keeps both axes independent and prevents order-dependent drift.
-            const double yawHalf = -drag_yaw_ * 0.5;
-            const double pitchHalf = drag_pitch_ * 0.5;
-            const Quaternion yawStep{
-                std::cos(yawHalf), 0.0, std::sin(yawHalf), 0.0};
-            const Quaternion pitchStep{
-                std::cos(pitchHalf), std::sin(pitchHalf), 0.0, 0.0};
-            const Quaternion gestureRotation = normalized(multiply(pitchStep, yawStep));
-            const Quaternion result = normalized(multiply(gestureRotation, drag_orientation_));
-            applyValues({{"orientation_w", result.w},
-                         {"orientation_x", result.x},
-                         {"orientation_y", result.y},
-                         {"orientation_z", result.z}});
+            // Orbit the view around the model; do not alter the model's own
+            // orientation. A small fixed sensitivity and a hard pitch limit
+            // keep repeated gestures predictable and prevent pole flips.
+            constexpr double degreesPerPixel = 0.20;
+            constexpr double maxPitch = 85.0;
+            const double pitch = std::clamp(
+                static_cast<double>(source_->camera_orbit_x) +
+                    delta.y() * degreesPerPixel,
+                -maxPitch, maxPitch);
+            const double yaw = std::remainder(
+                static_cast<double>(source_->camera_orbit_y) -
+                    delta.x() * degreesPerPixel,
+                360.0);
+            applyValues({{"camera_orbit_x", pitch},
+                         {"camera_orbit_y", yaw}});
         } else if (active_button_ == Qt::RightButton) {
             const double panX = std::clamp(
                 static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
@@ -938,9 +922,6 @@ private:
     QPointer<QWidget> preview_;
     Qt::MouseButton active_button_ = Qt::NoButton;
     QPoint last_position_;
-    Quaternion drag_orientation_{};
-    double drag_yaw_ = 0.0;
-    double drag_pitch_ = 0.0;
 };
 void install_light_direction_overlay(ModelSource *source)
 {
@@ -2114,6 +2095,39 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
     return false;
 }
 
+bool reset_camera_view_clicked(obs_properties_t *, obs_property_t *, void *priv)
+{
+    auto *data = static_cast<ModelSource *>(priv);
+    if (!data || !data->source)
+        return false;
+
+    begin_slider_edit(data->source_name);
+    obs_data_t *settings = obs_source_get_settings(data->source);
+    if (!settings)
+        return false;
+
+    // Restore the source's initial model orientation and camera framing.
+    obs_data_set_double(settings, "orientation_w", 0.0);
+    obs_data_set_double(settings, "orientation_x", 1.0);
+    obs_data_set_double(settings, "orientation_y", 0.0);
+    obs_data_set_double(settings, "orientation_z", 0.0);
+    obs_data_set_double(settings, "rotation_x", 0.0);
+    obs_data_set_double(settings, "rotation_y", 0.0);
+    obs_data_set_double(settings, "rotation_z", 0.0);
+    obs_data_set_double(settings, "camera_orbit_x", 0.0);
+    obs_data_set_double(settings, "camera_orbit_y", 0.0);
+    obs_data_set_double(settings, "camera_zoom", 2.0);
+    obs_data_set_double(settings, "camera_height", 0.0);
+    obs_data_set_double(settings, "camera_tilt", 0.0);
+    obs_data_set_double(settings, "camera_fov", 53.13);
+    obs_data_set_double(settings, "camera_pan_x", 0.0);
+    obs_data_set_double(settings, "camera_pan_y", 0.0);
+    obs_source_update(data->source, settings);
+    obs_data_release(settings);
+    finish_slider_edit(data->source_name);
+    return false;
+}
+
 void *source_create(obs_data_t *settings, obs_source_t *source)
 {
     auto *data = new ModelSource();
@@ -3010,8 +3024,13 @@ obs_properties_t *source_properties(void *opaque)
                             "Image files (*.png *.jpg *.jpeg *.bmp);;All files (*.*)", nullptr);
     obs_properties_add_group(props, "file_section", "File", OBS_GROUP_NORMAL, file_group);
 
-    // Camera section: orbit controls intentionally deferred; keep only zoom and pan.
+    // Camera section: direct mouse orbit plus a reliable return to the
+    // initial view. Orbit pitch/yaw remain available for precise adjustments.
     obs_properties_t *camera = obs_properties_create();
+    obs_properties_add_button2(camera, "reset_camera_view", "Reset View",
+                               reset_camera_view_clicked, data);
+    obs_properties_add_float_slider(camera, "camera_orbit_x", "Orbit Pitch (°)", -85.0, 85.0, 0.1);
+    obs_properties_add_float_slider(camera, "camera_orbit_y", "Orbit Yaw (°)", -180.0, 180.0, 0.1);
     obs_properties_add_float_slider(camera, "camera_zoom", "Zoom", 0.10, 5.0, 0.01);
     obs_properties_add_float_slider(camera, "camera_height", "Camera Height", -500.0, 500.0, 1.0);
     obs_properties_add_float_slider(camera, "camera_tilt", "Camera Tilt (degrees)", -90.0, 90.0, 0.5);
