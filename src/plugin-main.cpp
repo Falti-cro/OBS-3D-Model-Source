@@ -730,6 +730,13 @@ protected:
         if (watched != obsQtDisplay_ || !obsQtDisplay_ || !source_ || !source_->source)
             return QObject::eventFilter(watched, event);
 
+        // Log the actual OBSQTDisplay widget dimensions after every resize.
+        if (event->type() == QEvent::Resize) {
+            blog(LOG_INFO,
+                 "[3D Model Source] OBSQTDisplay resized: width=%d height=%d",
+                 obsQtDisplay_->width(), obsQtDisplay_->height());
+        }
+
         if (event->type() == QEvent::MouseButtonPress) {
             auto *mouse = static_cast<QMouseEvent *>(event);
             if (mouse->button() != Qt::LeftButton &&
