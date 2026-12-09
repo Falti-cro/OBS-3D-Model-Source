@@ -733,18 +733,15 @@ protected:
                 mouse->button() != Qt::MiddleButton)
                 return QObject::eventFilter(watched, event);
 
-            // The OBSQTDisplay also contains letterboxing. Only begin a
-            // camera gesture when the pointer is over the actual fitted model image.
-            // eventFilter receives coordinates local to the OBSQTDisplay
-            // watched above. Keep all gesture measurements in this widget's
-            // coordinate space; global coordinates belong to OBS/window space
-            // on some native display configurations and distort X/Y scaling.
+            // Accept input only inside the fitted model image, then convert
+            // the pointer to that image's own pixel coordinate system.
             const QPointF localPosition = mouse->position();
-            if (!getPreviewImageRect().contains(localPosition))
+            const QRectF imageRect = getPreviewImageRect();
+            if (!imageRect.contains(localPosition))
                 return QObject::eventFilter(watched, event);
 
             active_button_ = mouse->button();
-            last_position_ = localPosition.toPoint();
+            last_image_position_ = mapToImageCoordinates(localPosition);
             begin_slider_edit(source_->source_name);
             preview_->grabMouse();
             return true;
@@ -755,48 +752,44 @@ protected:
                 return QObject::eventFilter(watched, event);
 
             auto *mouse = static_cast<QMouseEvent *>(event);
-            const QPoint current = mouse->position().toPoint();
-            const QPoint delta = current - last_position_;
-            last_position_ = current;
-            if (delta.isNull())
+            // Convert every movement into model-image pixels. The Properties
+            // dialog and OBSQTDisplay dimensions no longer participate in the
+            // camera math after this conversion.
+            const QPointF currentImagePosition =
+                mapToImageCoordinates(mouse->position());
+            const QPointF delta = currentImagePosition - last_image_position_;
+            last_image_position_ = currentImagePosition;
+            if (qFuzzyIsNull(delta.x()) && qFuzzyIsNull(delta.y()))
                 return true;
 
+            const double imageWidth = static_cast<double>(
+                std::max<uint32_t>(1u, source_->width));
+            const double imageHeight = static_cast<double>(
+                std::max<uint32_t>(1u, source_->height));
+
             if (active_button_ == Qt::LeftButton) {
-                const auto previewImageSize = getPreviewImageSize();
-                const double previewWidth = previewImageSize.first;
-                const double previewHeight = previewImageSize.second;
-                const double yawDegreesPerPixel = 360.0 / (0.45 * previewWidth);
-                const double pitchDegreesPerPixel = 170.0 / (0.375 * previewHeight);
+                const double yawDegreesPerImagePixel = 360.0 / (0.45 * imageWidth);
+                const double pitchDegreesPerImagePixel = 170.0 / (0.375 * imageHeight);
                 constexpr double maxPitch = 85.0;
                 const double pitch = std::clamp(
                     static_cast<double>(source_->camera_orbit_x) +
-                        delta.y() * pitchDegreesPerPixel,
+                        delta.y() * pitchDegreesPerImagePixel,
                     -maxPitch, maxPitch);
                 const double yaw = std::remainder(
                     static_cast<double>(source_->camera_orbit_y) -
-                        delta.x() * yawDegreesPerPixel,
+                        delta.x() * yawDegreesPerImagePixel,
                     360.0);
                 applyValues({{"camera_orbit_x", pitch},
                              {"camera_orbit_y", yaw}});
             } else if (active_button_ == Qt::RightButton ||
                        active_button_ == Qt::MiddleButton) {
-                // Mouse movement is measured in preview pixels, while Pan X/Y
-                // are stored in the fixed render-target pixel coordinate space.
-                // This makes the same relative drag produce the same relative
-                // image displacement at every preview size.
-                const auto previewImageSize = getPreviewImageSize();
-                const double previewWidth = previewImageSize.first;
-                const double previewHeight = previewImageSize.second;
+                // Pan values are also expressed directly in model-image pixels.
                 const double panX = std::clamp(
-                    static_cast<double>(source_->camera_pan_x) +
-                        delta.x() * static_cast<double>(source_->width) / previewWidth,
-                    -static_cast<double>(source_->width),
-                    static_cast<double>(source_->width));
+                    static_cast<double>(source_->camera_pan_x) + delta.x(),
+                    -imageWidth, imageWidth);
                 const double panY = std::clamp(
-                    static_cast<double>(source_->camera_pan_y) +
-                        delta.y() * static_cast<double>(source_->height) / previewHeight,
-                    -static_cast<double>(source_->height),
-                    static_cast<double>(source_->height));
+                    static_cast<double>(source_->camera_pan_y) + delta.y(),
+                    -imageHeight, imageHeight);
                 applyValues({{"camera_pan_x", panX}, {"camera_pan_y", panY}});
             }
             return true;
@@ -873,17 +866,25 @@ private:
                       imageWidth, imageHeight);
     }
 
-    std::pair<double, double> getPreviewImageSize() const
+    QPointF mapToImageCoordinates(const QPointF &previewPosition) const
     {
         const QRectF imageRect = getPreviewImageRect();
-        return {std::max(1.0, imageRect.width()),
-                std::max(1.0, imageRect.height())};
+        const double imageWidth = static_cast<double>(
+            std::max<uint32_t>(1u, source_ ? source_->width : 1u));
+        const double imageHeight = static_cast<double>(
+            std::max<uint32_t>(1u, source_ ? source_->height : 1u));
+        if (imageRect.width() <= 0.0 || imageRect.height() <= 0.0)
+            return {};
+
+        return QPointF(
+            (previewPosition.x() - imageRect.left()) * imageWidth / imageRect.width(),
+            (previewPosition.y() - imageRect.top()) * imageHeight / imageRect.height());
     }
 
     ModelSource *source_ = nullptr;
     QPointer<QWidget> preview_;
     Qt::MouseButton active_button_ = Qt::NoButton;
-    QPoint last_position_;
+    QPointF last_image_position_;
 };
 
 void install_light_direction_overlay(ModelSource *source)
