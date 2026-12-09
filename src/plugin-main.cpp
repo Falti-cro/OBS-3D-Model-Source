@@ -248,7 +248,7 @@ struct ModelSource {
     float camera_fov = 53.13f;
     float camera_pan_x = 0.0f;
     float camera_pan_y = 0.0f;
-    bool preview_show_floor = true;
+    bool preview_show_floor = false;
     float light_direction[3] = {-0.63f, -0.36f, 0.78f};
     float light_intensity = 4.0f;
     bool point_light_enabled = false;
@@ -650,7 +650,6 @@ public:
                 if (!isVisible())
                     show();
                 raise();
-                update();
             } else if (isVisible()) {
                 hide();
             }
@@ -666,139 +665,11 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        if (!preview_ || !preview_->isVisible() || !source_ ||
-            !source_->preview_show_floor || source_->width == 0 ||
-            source_->height == 0 || source_->mesh.vertices.empty() ||
-            width() <= 0 || height() <= 0)
-            return;
-
-        const double radians = 0.01745329251994329577;
-        const double pitch = source_->camera_orbit_x * radians;
-        const double yaw = source_->camera_orbit_y * radians;
-        const double tilt = source_->camera_tilt * radians;
-        const double cp = std::cos(pitch), sp = std::sin(pitch);
-        const double cy = std::cos(yaw), syaw = std::sin(yaw);
-        const double ct = std::cos(tilt), st = std::sin(tilt);
-        const double focal = (static_cast<double>(source_->height) * 0.5) /
-            std::max(std::tan(source_->camera_fov * 0.00872664625997), 0.0001);
-        const double sx = static_cast<double>(width()) / source_->width;
-        const double sy = static_cast<double>(height()) / source_->height;
-
-        // Transform a model-space point exactly like the preview shader.
-        auto transform = [&](const std::array<float, 3> &v) {
-            double x = v[0] * 180.0 * source_->scale[0];
-            double y = v[1] * 180.0 * source_->scale[1];
-            double z = v[2] * 180.0 * source_->scale[2];
-            rotate_vector_by_quaternion(x, y, z, source_->orientation);
-            return std::array<double, 3>{{x, y, z}};
-        };
-        auto to_camera = [&](double x, double y, double z) {
-            const double nx = x * cy + z * syaw;
-            z = -x * syaw + z * cy;
-            x = nx;
-            const double ny = y * cp - z * sp;
-            z = y * sp + z * cp;
-            y = ny;
-            const double ty = y * ct - z * st;
-            z = y * st + z * ct;
-            y = ty - source_->camera_height;
-            x *= source_->camera_zoom;
-            y *= source_->camera_zoom;
-            z = z * source_->camera_zoom + source_->position[2];
-            return std::array<double, 3>{{x, y, z}};
-        };
-        auto project = [&](const std::array<double, 3> &p, QPointF &screen, double *depthOut = nullptr) {
-            const auto v = to_camera(p[0], p[1], p[2]);
-            const double depth = focal + v[2];
-            if (depth <= focal * 0.1)
-                return false;
-            const double perspective = focal / depth;
-            const double px = source_->width * 0.5 + source_->position[0] +
-                source_->camera_pan_x + v[0] * perspective;
-            const double py = source_->height * 0.5 + source_->position[1] +
-                source_->camera_pan_y + v[1] * perspective;
-            screen = QPointF(px * sx, py * sy);
-            if (depthOut) *depthOut = depth;
-            return std::isfinite(screen.x()) && std::isfinite(screen.y());
-        };
-
-        // Find the actual lowest point after object scaling and its own rotation.
-        // The floor is world-horizontal and sits just below that point.
-        double minY = std::numeric_limits<double>::max();
-        double minX = std::numeric_limits<double>::max();
-        double maxX = std::numeric_limits<double>::lowest();
-        double minZ = std::numeric_limits<double>::max();
-        double maxZ = std::numeric_limits<double>::lowest();
-        std::vector<std::array<double, 3>> transformed;
-        transformed.reserve(source_->mesh.vertices.size());
-        for (const auto &vertex : source_->mesh.vertices) {
-            auto p = transform(vertex.position);
-            transformed.push_back(p);
-            minX = std::min(minX, p[0]); maxX = std::max(maxX, p[0]);
-            minY = std::min(minY, p[1]);
-            minZ = std::min(minZ, p[2]); maxZ = std::max(maxZ, p[2]);
-        }
-        if (!std::isfinite(minY) || !std::isfinite(minX) || !std::isfinite(minZ))
-            return;
-
-        const double modelWidth = std::max(maxX - minX, maxZ - minZ);
-        const double modelHeight = std::max(1.0, modelWidth);
-        const double extent = std::max(modelHeight * 1.5, 180.0);
-        const double centerX = (minX + maxX) * 0.5;
-        const double centerZ = (minZ + maxZ) * 0.5;
-        const double floorY = minY - std::max(modelHeight * 0.005, 0.5);
-        const double spacing = std::max(modelHeight / 20.0, 8.0);
-        const int halfLines = std::clamp(static_cast<int>(std::ceil(extent / spacing)), 8, 48);
-
-        // A separate alpha mask removes the grid wherever the projected model
-        // silhouette covers it. This keeps the floor behind the chair/ottoman
-        // even though the properties overlay itself is composited above OBS.
-        QImage modelMask(size(), QImage::Format_ARGB32_Premultiplied);
-        modelMask.fill(Qt::transparent);
-        {
-            QPainter maskPainter(&modelMask);
-            maskPainter.setRenderHint(QPainter::Antialiasing, true);
-            maskPainter.setPen(Qt::NoPen);
-            maskPainter.setBrush(Qt::white);
-            for (size_t i = 0; i + 2 < transformed.size(); i += 3) {
-                QPointF a, b, d;
-                if (!project(transformed[i], a) ||
-                    !project(transformed[i + 1], b) ||
-                    !project(transformed[i + 2], d))
-                    continue;
-                QPolygonF triangle;
-                triangle << a << b << d;
-                maskPainter.drawPolygon(triangle);
-            }
-        }
-
-        QImage floorLayer(size(), QImage::Format_ARGB32_Premultiplied);
-        floorLayer.fill(Qt::transparent);
-        {
-            QPainter floorPainter(&floorLayer);
-            floorPainter.setRenderHint(QPainter::Antialiasing, true);
-            for (int i = -halfLines; i <= halfLines; ++i) {
-                const double offset = i * spacing;
-                const bool major = (i % 5) == 0;
-                floorPainter.setPen(QPen(
-                    major ? QColor(165, 178, 194, 105) : QColor(145, 158, 175, 48),
-                    major ? 1.25 : 0.8));
-                QPointF a, b;
-                if (project({{centerX + offset, floorY, centerZ - extent}}, a) &&
-                    project({{centerX + offset, floorY, centerZ + extent}}, b))
-                    floorPainter.drawLine(a, b);
-                if (project({{centerX - extent, floorY, centerZ + offset}}, a) &&
-                    project({{centerX + extent, floorY, centerZ + offset}}, b))
-                    floorPainter.drawLine(a, b);
-            }
-            // Remove all pixels covered by the model silhouette.
-            floorPainter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
-            floorPainter.drawImage(0, 0, modelMask);
-        }
-
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.drawImage(0, 0, floorLayer);
+        // Intentionally empty. The previous Qt floor overlay projected every
+        // mesh triangle into a CPU image mask 30 times per second. That was
+        // expensive and did not provide correct depth occlusion. Keep this
+        // input overlay lightweight until the floor is implemented in a
+        // dedicated preview render pass with a real depth buffer.
     }
 
     void mousePressEvent(QMouseEvent *event) override
@@ -3077,7 +2948,6 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(camera, "camera_fov", "Field of View (°)", 20.0, 100.0, 0.1);
     obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
     obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
-    obs_properties_add_bool(camera, "preview_show_floor", "Show Floor in Preview");
     obs_properties_add_group(props, "camera_section", "Camera", OBS_GROUP_NORMAL, camera);
 
     obs_properties_t *guides = obs_properties_create();
@@ -3184,7 +3054,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "camera_fov", 53.13);
     obs_data_set_default_double(settings, "camera_pan_x", 0.0);
     obs_data_set_default_double(settings, "camera_pan_y", 0.0);
-    obs_data_set_default_bool(settings, "preview_show_floor", true);
+    obs_data_set_default_bool(settings, "preview_show_floor", false);
     // Match the tested studio-light direction used for new sources.
     obs_data_set_default_double(settings, "light_x", -0.63);
     obs_data_set_default_double(settings, "light_y", -0.36);
