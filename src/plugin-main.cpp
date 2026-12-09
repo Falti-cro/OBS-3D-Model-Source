@@ -248,6 +248,7 @@ struct ModelSource {
     float camera_fov = 53.13f;
     float camera_pan_x = 0.0f;
     float camera_pan_y = 0.0f;
+    bool preview_show_floor = true;
     float light_direction[3] = {-0.63f, -0.36f, 0.78f};
     float light_intensity = 4.0f;
     bool point_light_enabled = false;
@@ -671,8 +672,64 @@ protected:
         if (!preview_ || !preview_->isVisible())
             return;
 
-        // No on-preview help panel: keep the overlay visually transparent.
-        // The near-transparent fill above is retained for reliable mouse hit-testing.
+        // Draw an optional world-space floor on the properties preview only.
+        // It is deliberately painted by this dialog overlay, never by source_render,
+        // so it can never appear in the final OBS scene output.
+        if (!source_ || !source_->preview_show_floor || source_->width == 0 || source_->height == 0)
+            return;
+
+        const double radians = 0.01745329251994329577;
+        const double pitch = source_->camera_orbit_x * radians;
+        const double yaw = source_->camera_orbit_y * radians;
+        const double tilt = source_->camera_tilt * radians;
+        const double focal = (static_cast<double>(source_->height) * 0.5) /
+            std::max(std::tan(source_->camera_fov * 0.00872664625997), 0.0001);
+        const double sx = static_cast<double>(width()) / source_->width;
+        const double sy = static_cast<double>(height()) / source_->height;
+
+        auto project_floor = [&](double x, double z, QPointF &screen) {
+            // Grid coordinates are world-space coordinates on the XZ plane (Y=0).
+            double px = x * 180.0 * source_->camera_zoom;
+            double py = 0.0;
+            double pz = z * 180.0 * source_->camera_zoom;
+            const double cp = std::cos(pitch), sp = std::sin(pitch);
+            const double cy = std::cos(yaw), syaw = std::sin(yaw);
+            const double ct = std::cos(tilt), st = std::sin(tilt);
+            double ny = py * cp - pz * sp;
+            pz = py * sp + pz * cp;
+            py = ny;
+            const double nx = px * cy + pz * syaw;
+            pz = -px * syaw + pz * cy;
+            px = nx;
+            ny = py * ct - pz * st;
+            pz = py * st + pz * ct;
+            py = ny - source_->camera_height;
+            pz += source_->position[2];
+            const double depth = focal + pz;
+            if (depth <= focal * 0.1)
+                return false;
+            const double perspective = focal / depth;
+            const double ox = source_->width * 0.5 + source_->position[0] + source_->camera_pan_x + px * perspective;
+            const double oy = source_->height * 0.5 + source_->position[1] + source_->camera_pan_y + py * perspective;
+            screen = QPointF(ox * sx, oy * sy);
+            return std::isfinite(screen.x()) && std::isfinite(screen.y());
+        };
+
+        painter.save();
+        painter.setClipRect(rect());
+        // Draw farther-spaced major lines first; minor lines remain deliberately subtle.
+        for (int i = -16; i <= 16; ++i) {
+            const double coordinate = i * 0.5;
+            const bool major = (i % 4) == 0;
+            const QColor gridColor = major ? QColor(145, 158, 175, 72) : QColor(125, 139, 155, 30);
+            painter.setPen(QPen(gridColor, major ? 1.15 : 0.75));
+            QPointF a, b;
+            if (project_floor(coordinate, -8.0, a) && project_floor(coordinate, 8.0, b))
+                painter.drawLine(a, b);
+            if (project_floor(-8.0, coordinate, a) && project_floor(8.0, coordinate, b))
+                painter.drawLine(a, b);
+        }
+        painter.restore();
     }
 
     void mousePressEvent(QMouseEvent *event) override
@@ -2394,6 +2451,7 @@ void source_update(void *opaque, obs_data_t *settings)
     if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 53.13f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
+    data->preview_show_floor = obs_data_get_bool(settings, "preview_show_floor");
     data->light_direction[0] = static_cast<float>(obs_data_get_double(settings, "light_x"));
     data->light_direction[1] = static_cast<float>(obs_data_get_double(settings, "light_y"));
     data->light_direction[2] = static_cast<float>(obs_data_get_double(settings, "light_z"));
@@ -2946,6 +3004,7 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(camera, "camera_fov", "Field of View (°)", 20.0, 100.0, 0.1);
     obs_properties_add_float_slider(camera, "camera_pan_x", "Pan X", -500.0, 500.0, 1.0);
     obs_properties_add_float_slider(camera, "camera_pan_y", "Pan Y", -500.0, 500.0, 1.0);
+    obs_properties_add_bool(camera, "preview_show_floor", "Show Floor in Preview");
     obs_properties_add_group(props, "camera_section", "Camera", OBS_GROUP_NORMAL, camera);
 
     obs_properties_t *guides = obs_properties_create();
@@ -3052,6 +3111,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "camera_fov", 53.13);
     obs_data_set_default_double(settings, "camera_pan_x", 0.0);
     obs_data_set_default_double(settings, "camera_pan_y", 0.0);
+    obs_data_set_default_bool(settings, "preview_show_floor", true);
     // Match the tested studio-light direction used for new sources.
     obs_data_set_default_double(settings, "light_x", -0.63);
     obs_data_set_default_double(settings, "light_y", -0.36);
