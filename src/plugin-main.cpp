@@ -112,19 +112,19 @@ static std::array<double, 3> euler_degrees_from_quaternion(const ModelQuaternion
             wrap(std::atan2(sinZ, cosZ) * toDegrees)};
 }
 
-static void rotate_vector_by_quaternion(float &x, float &y, float &z,
-                                        const ModelQuaternion &input)
+template<typename T>
+static void rotate_vector_by_quaternion(T &x, T &y, T &z, const ModelQuaternion &input)
 {
     const ModelQuaternion q = normalize_quaternion(input);
-    const float tx = 2.0f * static_cast<float>(q.y*z - q.z*y);
-    const float ty = 2.0f * static_cast<float>(q.z*x - q.x*z);
-    const float tz = 2.0f * static_cast<float>(q.x*y - q.y*x);
-    const float cx = static_cast<float>(q.y*tz - q.z*ty);
-    const float cy = static_cast<float>(q.z*tx - q.x*tz);
-    const float cz = static_cast<float>(q.x*ty - q.y*tx);
-    x += static_cast<float>(q.w)*tx + cx;
-    y += static_cast<float>(q.w)*ty + cy;
-    z += static_cast<float>(q.w)*tz + cz;
+    const T tx = static_cast<T>(2.0 * (q.y*z - q.z*y));
+    const T ty = static_cast<T>(2.0 * (q.z*x - q.x*z));
+    const T tz = static_cast<T>(2.0 * (q.x*y - q.y*x));
+    const T cx = static_cast<T>(q.y*tz - q.z*ty);
+    const T cy = static_cast<T>(q.z*tx - q.x*tz);
+    const T cz = static_cast<T>(q.x*ty - q.y*tx);
+    x += static_cast<T>(q.w)*tx + cx;
+    y += static_cast<T>(q.w)*ty + cy;
+    z += static_cast<T>(q.w)*tz + cz;
 }
 
 static ModelQuaternion quaternion_from_settings(obs_data_t *settings, const float legacyRotation[3])
@@ -819,7 +819,8 @@ protected:
         active_button_ = event->button();
         last_position_ = event->position().toPoint();
         if (active_button_ == Qt::LeftButton) {
-            drag_orientation_ = orientationFromEulerDegrees(source_->rotation);
+            drag_orientation_ = {source_->orientation.w, source_->orientation.x,
+                                 source_->orientation.y, source_->orientation.z};
             last_trackball_point_ = trackballPoint(last_position_);
         }
         begin_slider_edit(source_->source_name);
@@ -857,7 +858,11 @@ protected:
             const auto euler = eulerDegreesFromOrientation(drag_orientation_);
             applyValues({{"rotation_x", euler[0]},
                          {"rotation_y", euler[1]},
-                         {"rotation_z", euler[2]}});
+                         {"rotation_z", euler[2]},
+                         {"orientation_w", drag_orientation_.w},
+                         {"orientation_x", drag_orientation_.x},
+                         {"orientation_y", drag_orientation_.y},
+                         {"orientation_z", drag_orientation_.z}});
         } else if (active_button_ == Qt::RightButton) {
             const double panX = std::clamp(
                 static_cast<double>(source_->camera_pan_x) + delta.x() * movementSensitivity,
@@ -960,8 +965,10 @@ private:
             return;
 
         const char *labels[] = {"Rotation X", "Rotation Y", "Rotation Z"};
-        const double values[] = {source_->rotation[0], source_->rotation[1],
-                                 source_->rotation[2]};
+        const auto euler = eulerDegreesFromOrientation(
+            {source_->orientation.w, source_->orientation.x,
+             source_->orientation.y, source_->orientation.z});
+        const double values[] = {euler[0], euler[1], euler[2]};
         for (int axis = 0; axis < 3; ++axis) {
             const auto labelWidgets = dialog_->findChildren<QLabel *>();
             for (QLabel *label : labelWidgets) {
@@ -2278,6 +2285,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->autorotate_enabled[i].store(obs_data_get_bool(settings, enabled_key));
         data->autorotate_speed[i] = static_cast<float>(obs_data_get_double(settings, speed_key));
     }
+    data->orientation = quaternion_from_settings(settings, data->rotation);
+    write_quaternion_settings(settings, data->orientation);
 
     const char *hotkey_names[] = {"obs_3d_model_source.autorotate_x", "obs_3d_model_source.autorotate_y", "obs_3d_model_source.autorotate_z"};
     const char *hotkey_descriptions[] = {"Toggle 3D Model Source Autorotate X", "Toggle 3D Model Source Autorotate Y", "Toggle 3D Model Source Autorotate Z"};
@@ -2441,6 +2450,10 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "rotation_x", 180.0);
         obs_data_set_double(settings, "rotation_y", 0.0);
         obs_data_set_double(settings, "rotation_z", 0.0);
+        obs_data_set_double(settings, "orientation_w", 0.0);
+        obs_data_set_double(settings, "orientation_x", 1.0);
+        obs_data_set_double(settings, "orientation_y", 0.0);
+        obs_data_set_double(settings, "orientation_z", 0.0);
         obs_data_set_bool(settings, "autorotate_x", false);
         obs_data_set_bool(settings, "autorotate_y", false);
         obs_data_set_bool(settings, "autorotate_z", false);
@@ -2515,6 +2528,7 @@ void source_update(void *opaque, obs_data_t *settings)
     data->studio_reflection_intensity = static_cast<float>(obs_data_get_double(settings, "studio_reflection_intensity"));
     const float old_position[3] = {data->position[0], data->position[1], data->position[2]};
     const float old_rotation[3] = {data->rotation[0], data->rotation[1], data->rotation[2]};
+    const ModelQuaternion old_orientation = data->orientation;
     const float old_scale[3] = {data->scale[0], data->scale[1], data->scale[2]};
     const float old_camera[8] = {data->camera_orbit_x, data->camera_orbit_y, data->camera_zoom, data->camera_fov, data->camera_pan_x, data->camera_pan_y, data->camera_height, data->camera_tilt};
     data->camera_orbit_x = static_cast<float>(obs_data_get_double(settings, "camera_orbit_x"));
@@ -2560,7 +2574,41 @@ void source_update(void *opaque, obs_data_t *settings)
         data->autorotate_speed[i] = static_cast<float>(obs_data_get_double(settings, speed_key));
     }
 
-    bool transform_changed = false;
+    const bool euler_changed =
+        old_rotation[0] != data->rotation[0] ||
+        old_rotation[1] != data->rotation[1] ||
+        old_rotation[2] != data->rotation[2];
+    const char *orientation_keys[] = {
+        "orientation_w", "orientation_x", "orientation_y", "orientation_z"
+    };
+    bool has_saved_orientation = true;
+    for (const char *key : orientation_keys)
+        has_saved_orientation = has_saved_orientation && obs_data_has_user_value(settings, key);
+
+    const ModelQuaternion incoming_orientation =
+        quaternion_from_settings(settings, data->rotation);
+    const bool quaternion_changed = has_saved_orientation &&
+        (std::abs(incoming_orientation.w - old_orientation.w) > 1e-8 ||
+         std::abs(incoming_orientation.x - old_orientation.x) > 1e-8 ||
+         std::abs(incoming_orientation.y - old_orientation.y) > 1e-8 ||
+         std::abs(incoming_orientation.z - old_orientation.z) > 1e-8);
+
+    if (quaternion_changed) {
+        data->orientation = incoming_orientation;
+        const auto euler = euler_degrees_from_quaternion(data->orientation);
+        for (int axis = 0; axis < 3; ++axis) {
+            data->rotation[axis] = static_cast<float>(euler[axis]);
+            const char *key = axis == 0 ? "rotation_x" : axis == 1 ? "rotation_y" : "rotation_z";
+            obs_data_set_double(settings, key, euler[axis]);
+        }
+    } else if (euler_changed || !has_saved_orientation) {
+        data->orientation = quaternion_from_euler_degrees(data->rotation);
+    } else {
+        data->orientation = normalize_quaternion(old_orientation);
+    }
+    write_quaternion_settings(settings, data->orientation);
+
+    bool transform_changed = quaternion_changed || euler_changed;
     const char *axis[] = {"X", "Y", "Z"};
     for (int i = 0; i < 3; ++i) {
         if (old_position[i] != data->position[i]) {
@@ -3098,6 +3146,10 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "rotation_x", 180.0);
     obs_data_set_default_double(settings, "rotation_y", 0.0);
     obs_data_set_default_double(settings, "rotation_z", 0.0);
+    obs_data_set_default_double(settings, "orientation_w", 0.0);
+    obs_data_set_default_double(settings, "orientation_x", 1.0);
+    obs_data_set_default_double(settings, "orientation_y", 0.0);
+    obs_data_set_default_double(settings, "orientation_z", 0.0);
     obs_data_set_default_bool(settings, "autorotate_x", false);
     obs_data_set_default_bool(settings, "autorotate_y", false);
     obs_data_set_default_bool(settings, "autorotate_z", false);
