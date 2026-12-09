@@ -527,9 +527,7 @@ protected:
             else if (axis == 1) { const double nx = x * cs + z * sn; z = -x * sn + z * cs; x = nx; }
             else { const double nx = x * cs - y * sn; y = x * sn + y * cs; x = nx; }
         };
-        rotate(source_->rotation[0] * radians, 0);
-        rotate(source_->rotation[1] * radians, 1);
-        rotate(source_->rotation[2] * radians, 2);
+        rotate_vector_by_quaternion(x, y, z, source_->orientation);
         rotate(source_->camera_orbit_x * radians, 0);
         rotate(source_->camera_orbit_y * radians, 1);
         rotate(source_->camera_tilt * radians, 0);
@@ -564,9 +562,7 @@ protected:
                 else if (axis == 1) { const double nx = vx * cs + vz * sn; vz = -vx * sn + vz * cs; vx = nx; }
                 else { const double nx = vx * cs - vy * sn; vy = vx * sn + vy * cs; vx = nx; }
             };
-            rotate(source_->rotation[0] * radians, 0);
-            rotate(source_->rotation[1] * radians, 1);
-            rotate(source_->rotation[2] * radians, 2);
+            rotate_vector_by_quaternion(x, y, z, source_->orientation);
             rotate(source_->camera_orbit_x * radians, 0);
             rotate(source_->camera_orbit_y * radians, 1);
             rotate(source_->camera_tilt * radians, 0);
@@ -1891,12 +1887,6 @@ void draw_perspective_guides(ModelSource *data)
     vec4_set(&cyan, 0.0f, 1.0f, 1.0f, 1.0f);
 
     const float radians = 0.01745329251994329577f;
-    const float sx = std::sin(data->rotation[0] * radians);
-    const float cx = std::cos(data->rotation[0] * radians);
-    const float sy = std::sin(data->rotation[1] * radians);
-    const float cy = std::cos(data->rotation[1] * radians);
-    const float sz = std::sin(data->rotation[2] * radians);
-    const float cz = std::cos(data->rotation[2] * radians);
     const float cox = std::sin(data->camera_orbit_x * radians);
     const float coxc = std::cos(data->camera_orbit_x * radians);
     const float coy = std::sin(data->camera_orbit_y * radians);
@@ -1911,15 +1901,7 @@ void draw_perspective_guides(ModelSource *data)
         float py = v[1] * 180.0f * data->scale[1];
         float pz = v[2] * 180.0f * data->scale[2];
 
-        float qy = py * cx - pz * sx;
-        float qz = py * sx + pz * cx;
-        py = qy; pz = qz;
-        float qx = px * cy + pz * sy;
-        qz = -px * sy + pz * cy;
-        px = qx; pz = qz;
-        qx = px * cz - py * sz;
-        qy = px * sz + py * cz;
-        px = qx; py = qy;
+        rotate_vector_by_quaternion(px, py, pz, data->orientation);
 
         qy = py * coxc - pz * cox;
         qz = py * cox + pz * coxc;
@@ -2695,9 +2677,7 @@ void log_lighting_normal_diagnostics(ModelSource *data)
         float nx = source[0] / std::max(std::abs(data->scale[0]), 0.0001f);
         float ny = source[1] / std::max(std::abs(data->scale[1]), 0.0001f);
         float nz = source[2] / std::max(std::abs(data->scale[2]), 0.0001f);
-        rotate_axis(nx, ny, nz, data->rotation[0] * radians, 0);
-        rotate_axis(nx, ny, nz, data->rotation[1] * radians, 1);
-        rotate_axis(nx, ny, nz, data->rotation[2] * radians, 2);
+        rotate_vector_by_quaternion(nx, ny, nz, data->orientation);
         rotate_axis(nx, ny, nz, data->camera_orbit_x * radians, 0);
         rotate_axis(nx, ny, nz, data->camera_orbit_y * radians, 1);
         rotate_axis(nx, ny, nz, data->camera_tilt * radians, 0);
@@ -2819,16 +2799,8 @@ void source_render(void *opaque, gs_effect_t *)
     float plx = data->point_light_position[0] * 180.0f * data->scale[0];
     float ply = data->point_light_position[1] * 180.0f * data->scale[1];
     float plz = data->point_light_position[2] * 180.0f * data->scale[2];
-    auto rotate_point = [&](float &x, float &y, float &z, float angle, int axis) {
-        const float sn = std::sin(angle), cs = std::cos(angle);
-        if (axis == 0) { const float ny = y * cs - z * sn; z = y * sn + z * cs; y = ny; }
-        else if (axis == 1) { const float nx = x * cs + z * sn; z = -x * sn + z * cs; x = nx; }
-        else { const float nx = x * cs - y * sn; y = x * sn + y * cs; x = nx; }
-    };
+    rotate_vector_by_quaternion(plx, ply, plz, data->orientation);
     const float point_radians = 0.01745329251994329577f;
-    rotate_point(plx, ply, plz, data->rotation[0] * point_radians, 0);
-    rotate_point(plx, ply, plz, data->rotation[1] * point_radians, 1);
-    rotate_point(plx, ply, plz, data->rotation[2] * point_radians, 2);
     rotate_point(plx, ply, plz, data->camera_orbit_x * point_radians, 0);
     rotate_point(plx, ply, plz, data->camera_orbit_y * point_radians, 1);
     rotate_point(plx, ply, plz, data->camera_tilt * point_radians, 0);
