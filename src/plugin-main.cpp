@@ -2120,6 +2120,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 53.13f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
+    data->preview_show_floor = obs_data_get_bool(settings, "preview_show_floor");
     data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     data->light_direction[0] = static_cast<float>(obs_data_get_double(settings, "light_x"));
