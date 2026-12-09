@@ -34,8 +34,6 @@
 
 #include "obj-loader.hpp"
 
-// Plugin logging is intentionally disabled for normal OBS sessions.
-#undef blog
 namespace {
 void show_message_async(const QString &title, const QString &message, QMessageBox::Icon icon)
 {
@@ -54,7 +52,6 @@ void show_message_async(const QString &title, const QString &message, QMessageBo
 }
 
 }
-#define blog(...) do { if (false) blog(__VA_ARGS__); } while (0)
 
 OBS_DECLARE_MODULE()
 
@@ -186,6 +183,7 @@ struct ModelSource {
     bool effect_no_pass_logged = false;
     bool target_readback_logged = false;
     bool coordinate_diagnostics_logged = false;
+    bool lighting_diagnostics_logged = false;
     bool caller_state_logged = false;
     gs_rect last_caller_viewport{};
     matrix4 last_caller_matrix{};
@@ -1082,15 +1080,17 @@ void release_gpu(ModelSource *data)
 bool upload_mesh(ModelSource *data)
 {
     if (!data || data->mesh.vertices.empty()) {
-
+        blog(LOG_ERROR, "\n[3D Model Source] GPU UPLOAD ABORTED\n  Model data is null or contains no vertices.");
         return false;
     }
+    blog(LOG_INFO, "\n[3D Model Source] GPU UPLOAD START\n  Submeshes: %zu\n  Materials in MTL: %zu",
+         data->mesh.submeshes.size(), data->mesh.materials.size());
 
     const uint8_t white_pixel[4] = {255, 255, 255, 255};
     const uint8_t *white_data[1] = {white_pixel};
     data->fallback_texture = gs_texture_create(1, 1, GS_RGBA, 1, white_data, 0);
     if (!data->fallback_texture) {
-
+        blog(LOG_ERROR, "\n[3D Model Source] GPU UPLOAD FAILED\n  Could not create 1x1 fallback texture.");
         return false;
     }
 
@@ -1108,6 +1108,14 @@ bool upload_mesh(ModelSource *data)
         item.material = find_material(submesh.material_name);
         item.vertex_count = static_cast<uint32_t>(submesh.vertices.size());
 
+        blog(LOG_INFO, "\n[3D Model Source] GPU MATERIAL BUFFER\n  Submesh/material: %s\n  Vertices: %u\n  Kd=(%.3f, %.3f, %.3f)\n  Ks=(%.3f, %.3f, %.3f)\n  Ka present: %s\n  Pm=%.3f Pr=%.3f (Pr present: %s)\n  Ns=%.2f illum=%d",
+             item.material.name.c_str(), item.vertex_count,
+             item.material.diffuse[0], item.material.diffuse[1], item.material.diffuse[2],
+             item.material.specular[0], item.material.specular[1], item.material.specular[2],
+             item.material.has_ambient ? "yes" : "no",
+             item.material.metallic, item.material.roughness,
+             item.material.has_roughness ? "yes" : "no",
+             item.material.shininess, item.material.illumination_model);
 
 
         gs_vb_data *vb = gs_vbdata_create();
@@ -1129,7 +1137,8 @@ bool upload_mesh(ModelSource *data)
         item.vertex_buffer = gs_vertexbuffer_create(vb, GS_DUP_BUFFER);
         gs_vbdata_destroy(vb);
         if (!item.vertex_buffer) {
-
+            blog(LOG_ERROR, "\n[3D Model Source] GPU MATERIAL BUFFER FAILED\n  Material: %s\n  Requested vertices: %zu",
+                 item.material.name.c_str(), count);
             for (auto &created : data->render_materials) {
                 if (created.vertex_buffer) gs_vertexbuffer_destroy(created.vertex_buffer);
                 if (created.texture) gs_texture_destroy(created.texture);
@@ -1172,11 +1181,19 @@ bool upload_mesh(ModelSource *data)
         item.metallic_texture = load_scalar_map(item.material.metallic_map, "Metallic");
         item.roughness_texture = load_scalar_map(item.material.roughness_map, "Roughness");
 
+        blog(LOG_INFO, "\n[3D Model Source] GPU MATERIAL READY\n  Material: %s\n  Vertex buffer: %s\n  Diffuse texture: %s\n  Normal texture: %s\n  Metallic texture: %s\n  Roughness texture: %s",
+             item.material.name.c_str(), item.vertex_buffer ? "created" : "FAILED",
+             item.texture ? "loaded" : "(none)",
+             item.normal_texture ? "loaded" : "(none)",
+             item.metallic_texture ? "loaded" : "(none)",
+             item.roughness_texture ? "loaded" : "(none)");
         data->render_materials.push_back(std::move(item));
     }
     data->vertex_count = 0;
     for (const auto &m : data->render_materials) data->vertex_count += m.vertex_count;
 
+    blog(LOG_INFO, "\n[3D Model Source] GPU UPLOAD COMPLETE\n  Render materials: %zu\n  Total vertices: %u",
+         data->render_materials.size(), data->vertex_count);
     return !data->render_materials.empty();
 }
 bool is_supported_environment_image(const std::string &path, QString &reason)
@@ -1637,6 +1654,10 @@ void draw_perspective_guides(ModelSource *data)
 
 bool load_model(ModelSource *data)
 {
+    blog(LOG_INFO, "\n[3D Model Source] MODEL LOAD PIPELINE START\n  Source: %s\n  OBJ: %s",
+         data ? data->source_name.c_str() : "(null)",
+         data ? data->path.c_str() : "(null)");
+    if (data) data->lighting_diagnostics_logged = false;
     data->mesh = {};
     data->error.clear();
     data->vertex_count = 0;
@@ -1648,17 +1669,30 @@ bool load_model(ModelSource *data)
 
 
     if (!obj::load(data->path, data->mesh, data->error)) {
-
+        blog(LOG_ERROR, "\n[3D Model Source] MODEL LOAD PIPELINE FAILED\n  OBJ parser error: %s",
+             data->error.c_str());
         return false;
     }
 
+    blog(LOG_INFO, "\n[3D Model Source] PARSER RESULT\n  Vertices: %zu\n  Submeshes: %zu\n  Materials: %zu\n  MTL library: %s",
+         data->mesh.vertices.size(), data->mesh.submeshes.size(),
+         data->mesh.materials.size(),
+         data->mesh.material_library.empty() ? "(none)" : data->mesh.material_library.c_str());
 
     build_guide_edges(data);
+    blog(LOG_INFO, "\n[3D Model Source] GUIDE GEOMETRY\n  Bounds valid: %s\n  Min: (%.5f, %.5f, %.5f)\n  Max: (%.5f, %.5f, %.5f)\n  X edges: %zu\n  Y edges: %zu\n  Z edges: %zu",
+         data->model_bounds_valid ? "yes" : "no",
+         data->model_bounds_min[0], data->model_bounds_min[1], data->model_bounds_min[2],
+         data->model_bounds_max[0], data->model_bounds_max[1], data->model_bounds_max[2],
+         data->guide_edges[0].size(), data->guide_edges[1].size(), data->guide_edges[2].size());
+
     if (!upload_mesh(data)) {
         data->error = "The OBJ was parsed, but its GPU buffers or material textures could not be created.";
-
+        blog(LOG_ERROR, "\n[3D Model Source] GPU UPLOAD FAILED\n  %s", data->error.c_str());
         return false;
     }
+    blog(LOG_INFO, "\n[3D Model Source] MODEL LOAD PIPELINE COMPLETE\n  Render materials: %zu\n  Total render vertices: %u",
+         data->render_materials.size(), data->vertex_count);
     return true;
 }
 
@@ -2018,6 +2052,15 @@ void source_update(void *opaque, obs_data_t *settings)
     data->point_light_color = static_cast<uint32_t>(obs_data_get_int(settings, "point_light_color"));
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
+    blog(LOG_INFO, "\n[3D Model Source] SETTINGS UPDATE – LIGHTING\n  Main light ray direction: (%.3f, %.3f, %.3f)\n  Main light intensity: %.3f\n  Ambient intensity: %.3f\n  Specular intensity: %.3f\n  Force lighting: %s\n  Point light enabled: %s\n  Point light position: (%.3f, %.3f, %.3f)\n  Point light intensity: %.3f\n  Environment map: %s\n  Environment intensity: %.3f",
+         data->light_direction[0], data->light_direction[1], data->light_direction[2],
+         data->light_intensity, data->ambient_intensity, data->specular_intensity,
+         data->force_lighting ? "yes" : "no",
+         data->point_light_enabled ? "yes" : "no",
+         data->point_light_position[0], data->point_light_position[1], data->point_light_position[2],
+         data->point_light_intensity,
+         data->environment_path.empty() ? "(none)" : data->environment_path.c_str(),
+         data->environment_intensity);
     data->guide_axis_enabled[0] = obs_data_get_bool(settings, "guide_axis_x");
     data->guide_axis_enabled[1] = obs_data_get_bool(settings, "guide_axis_y");
     data->guide_axis_enabled[2] = obs_data_get_bool(settings, "guide_axis_z");
