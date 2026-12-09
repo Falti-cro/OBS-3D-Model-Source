@@ -424,20 +424,50 @@ protected:
             }
         };
 
-        // Fixed world axes, each with a real 3D shaft and arrowhead.
         const V3 origin{0,0,0};
-        const V3 X{1.0,0,0},Y{0,1.0,0},Z{0,0,1.0};
-        cylinder(origin,X*0.86,0.018,QColor(225,65,58),12);
-        cone(X*0.78,X*1.04,0.060,QColor(245,78,68),16);
-        cylinder(origin,Y*0.86,0.018,QColor(65,205,90),12);
-        cone(Y*0.78,Y*1.04,0.060,QColor(80,225,105),16);
-        cylinder(origin,Z*0.86,0.018,QColor(65,125,240),12);
-        cone(Z*0.78,Z*1.04,0.060,QColor(80,145,255),16);
+        const V3 Y{0,1,0};
 
-        // The UI stores the direction in which light rays travel. Preserve
-        // all three signed components; do not reduce it to a 2D rotation.
+        // Compact light compass: a horizontal azimuth ring and a meridian
+        // arc replace the unrelated XYZ axis tripod. The live light vector
+        // remains the golden pointer, so the widget always shows the actual
+        // direction used by the renderer.
         V3 ray=norm({source_->light_direction[0],source_->light_direction[1],source_->light_direction[2]});
         if(std::sqrt(dot(ray,ray))<0.5) ray=norm({-0.4,0.7,0.4});
+        V3 horizontal=norm({ray.x,0.0,ray.z});
+        if(std::sqrt(dot(horizontal,horizontal))<0.5) horizontal={0.0,0.0,1.0};
+
+        const double compassRadius=0.94;
+        const QColor ringColor(150,165,180,185);
+        auto addCompassLine=[&](V3 a,V3 b,QColor color,double radius=0.012) {
+            cylinder(a,b,radius,color,8);
+        };
+        // Azimuth compass ring in the XZ (horizontal) plane.
+        for(int i=0;i<64;++i) {
+            const double a0=6.283185307179586*i/64.0;
+            const double a1=6.283185307179586*(i+1)/64.0;
+            addCompassLine({std::sin(a0)*compassRadius,0,std::cos(a0)*compassRadius},
+                           {std::sin(a1)*compassRadius,0,std::cos(a1)*compassRadius},
+                           ringColor,0.009);
+        }
+        // Cardinal/intercardinal ticks make horizontal rotation intuitive.
+        for(int i=0;i<16;++i) {
+            const double a=6.283185307179586*i/16.0;
+            const double r0=(i%2==0)?0.82:0.87;
+            addCompassLine({std::sin(a)*r0,0,std::cos(a)*r0},
+                           {std::sin(a)*compassRadius,0,std::cos(a)*compassRadius},
+                           QColor(185,195,205,210),i%2==0?0.014:0.009);
+        }
+        // Elevation arc in the vertical plane defined by the current azimuth.
+        const double elevation=std::asin(std::clamp(ray.y,-1.0,1.0));
+        V3 previous=horizontal*compassRadius;
+        for(int i=1;i<=32;++i) {
+            const double a=elevation*i/32.0;
+            V3 next=horizontal*(std::cos(a)*compassRadius)+Y*(std::sin(a)*compassRadius);
+            addCompassLine(previous,next,QColor(90,175,225,210),0.012);
+            previous=next;
+        }
+
+        // Golden pointer: direction in which light rays travel.
         const V3 arrowEnd=ray*1.12;
         const V3 arrowBase=ray*0.25;
         cylinder(arrowBase,arrowEnd-ray*0.22,0.045,QColor(238,170,22),16);
@@ -484,35 +514,17 @@ protected:
             painter.drawPolygon(polygon);
         }
 
-        // Axis labels stay attached to their projected axis tips, but are
-        // clamped into a safe inset so no glyph can be clipped by the overlay.
-        // 14 px is approximately 30% larger than the previous 11 px labels.
+        // Minimal compass labels: N marks the azimuth reference direction.
         QFont font=painter.font();
         font.setBold(true);
-        font.setPixelSize(14);
+        font.setPixelSize(12);
         painter.setFont(font);
-        const QFontMetricsF labelMetrics(font);
-        auto drawAxisLabel=[&](V3 axis,const QString &label) {
-            double depth;
-            const QPointF tip=project(axis*1.16,depth);
-            const qreal margin=7.0;
-            const qreal textWidth=labelMetrics.horizontalAdvance(label);
-            const qreal x=std::clamp(tip.x()+4.0,margin,
-                                     qreal(width())-margin-textWidth);
-            const qreal baseline=std::clamp(tip.y()+labelMetrics.ascent()*0.45,
-                                            margin+labelMetrics.ascent(),
-                                            qreal(height())-margin-labelMetrics.descent());
-            const QPointF pos(x,baseline);
-            // A subtle dark offset keeps the larger white letters legible
-            // over both bright and dark parts of the preview, without a panel.
-            painter.setPen(QColor(0,0,0,210));
-            painter.drawText(pos+QPointF(1.0,1.0),label);
-            painter.setPen(QColor(255,255,255,245));
-            painter.drawText(pos,label);
-        };
-        drawAxisLabel(X,QStringLiteral("X"));
-        drawAxisLabel(Y,QStringLiteral("Y"));
-        drawAxisLabel(Z,QStringLiteral("Z"));
+        double northDepth=0.0;
+        const QPointF north=project({0.0,0.0,1.16},northDepth);
+        painter.setPen(QColor(0,0,0,210));
+        painter.drawText(north+QPointF(1.0,1.0),QStringLiteral("N"));
+        painter.setPen(QColor(235,240,245,245));
+        painter.drawText(north,QStringLiteral("N"));
     }
 
 private:
