@@ -12,9 +12,6 @@
 #include <unordered_map>
 #include <vector>
 
-// Plugin logging is intentionally disabled for normal OBS sessions.
-#define blog(...) do { if (false) blog(__VA_ARGS__); } while (0)
-
 namespace obj {
 namespace {
 struct Ref { int p = 0, t = 0, n = 0; };
@@ -120,9 +117,10 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
     std::error_code ec;
     const bool exists = std::filesystem::exists(file, ec);
 
+    blog(LOG_INFO, "\n[3D Model Source] MTL LOAD START\n  File: %s\n  Exists: %s", file.string().c_str(), exists ? "yes" : "no");
     std::ifstream in(file);
     if (!in) {
-
+        blog(LOG_WARNING, "\n[3D Model Source] MTL LOAD FAILED\n  Could not open: %s", file.string().c_str());
         return;
     }
 
@@ -216,10 +214,11 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     const bool file_exists = std::filesystem::is_regular_file(path, file_ec);
     const auto file_size = file_exists ? std::filesystem::file_size(path, file_ec) : 0;
 
+    blog(LOG_INFO, "\n[3D Model Source] OBJ LOAD START\n  File: %s\n  Exists: %s\n  Size: %llu bytes", path.c_str(), file_exists ? "yes" : "no", static_cast<unsigned long long>(file_size));
     std::ifstream in(path);
     if (!in) {
         error = "Cannot open OBJ file: " + path;
-
+        blog(LOG_ERROR, "\n[3D Model Source] OBJ LOAD FAILED\n  %s", error.c_str());
         return false;
     }
 
@@ -245,6 +244,9 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     size_t line_no = 0;
     size_t face_count = 0;
     size_t usemtl_count = 0;
+    size_t normal_references = 0, resolved_normal_references = 0;
+    size_t invalid_normal_references = 0, generated_face_normals = 0;
+    size_t triangle_count = 0;
     while (std::getline(in, line)) {
         ++line_no;
         std::istringstream row(line);
@@ -282,17 +284,29 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
                 Vertex v{};
                 v.position=positions[pi];
                 if (ref.t && resolve_index(ref.t, texcoords, ti)) v.uv=texcoords[ti];
-                if (ref.n && resolve_index(ref.n, normals, ni)) v.normal=normals[ni];
+                if (ref.n) {
+                    ++normal_references;
+                    if (resolve_index(ref.n, normals, ni)) {
+                        v.normal = normals[ni];
+                        ++resolved_normal_references;
+                    } else {
+                        ++invalid_normal_references;
+                    }
+                }
                 face.push_back(v);
             }
             if (face.size()<3) { error = "Face has fewer than three vertices at line " + std::to_string(line_no); return false; }
             Submesh &submesh = get_submesh(active_material);
             for(size_t i=1;i+1<face.size();++i) {
+                ++triangle_count;
                 Vertex tri[3]={face[0],face[i],face[i+1]};
                 const auto n=face_normal(tri[0],tri[1],tri[2]);
                 for(Vertex &v:tri) {
                     const float nl=std::sqrt(v.normal[0]*v.normal[0]+v.normal[1]*v.normal[1]+v.normal[2]*v.normal[2]);
-                    if(nl<1.0e-8f) v.normal=n;
+                    if(nl<1.0e-8f) {
+                        v.normal=n;
+                        ++generated_face_normals;
+                    }
                     submesh.vertices.push_back(v);
                     mesh.vertices.push_back(v);
                 }
@@ -306,9 +320,10 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     }
     if(mesh.vertices.empty()) {
         error="OBJ contains no renderable faces.";
-
+        blog(LOG_ERROR, "\n[3D Model Source] OBJ LOAD FAILED\n  %s", error.c_str());
         return false;
     }
+    blog(LOG_INFO, "\n[3D Model Source] OBJ GEOMETRY SUMMARY\n  Positions: %zu\n  Source normals: %zu\n  UV coordinates: %zu\n  Faces: %zu\n  Triangles: %zu\n  usemtl statements: %zu\n  Normal refs: %zu (resolved %zu, invalid %zu)\n  Generated face normals: %zu\n  Expanded vertices: %zu\n  Submeshes: %zu", positions.size(), normals.size(), texcoords.size(), face_count, triangle_count, usemtl_count, normal_references, resolved_normal_references, invalid_normal_references, generated_face_normals, mesh.vertices.size(), mesh.submeshes.size());
 
 
     const std::filesystem::path obj_file(path);
@@ -327,7 +342,7 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
         bool matched = false;
         for (const auto &material : mesh.materials)
             if (material.name == submesh.material_name) { matched = true; break; }
-
+        blog(matched ? LOG_INFO : LOG_WARNING, "\n[3D Model Source] OBJ SUBMESH MATERIAL\n  usemtl: %s\n  Vertices: %zu\n  Matching MTL material: %s", submesh.material_name.empty() ? "(default)" : submesh.material_name.c_str(), submesh.vertices.size(), matched ? "yes" : "NO - fallback material");
     }
 
     // Center and normalize all submeshes using the same model bounds.
@@ -339,11 +354,13 @@ bool load(const std::string &path, Mesh &mesh, std::string &error)
     float extent=0.0f;
     for(int k=0;k<3;++k) { center[k]=(lo[k]+hi[k])*0.5f; extent=std::max(extent,hi[k]-lo[k]); }
     const float normalize=(extent>1.0e-6f)?(2.0f/extent):1.0f;
+    blog(LOG_INFO, "\n[3D Model Source] OBJ NORMALIZATION\n  Bounds: min=(%.5f, %.5f, %.5f) max=(%.5f, %.5f, %.5f)\n  Center: (%.5f, %.5f, %.5f)\n  Extent: %.5f\n  Applied scale: %.5f", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], center[0], center[1], center[2], extent, normalize);
     for(Vertex &v:mesh.vertices) for(int k=0;k<3;++k) v.position[k]=(v.position[k]-center[k])*normalize;
     for(Submesh &submesh:mesh.submeshes)
         for(Vertex &v:submesh.vertices)
             for(int k=0;k<3;++k) v.position[k]=(v.position[k]-center[k])*normalize;
 
+    blog(LOG_INFO, "\n[3D Model Source] OBJ LOAD COMPLETE\n  File: %s\n  Materials: %zu\n  Submeshes: %zu\n  Render vertices: %zu", path.c_str(), mesh.materials.size(), mesh.submeshes.size(), mesh.vertices.size());
 
     return true;
 }
