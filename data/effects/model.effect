@@ -33,6 +33,7 @@ uniform float ambient_intensity;
 uniform float specular_intensity;
 uniform texture2d environment_tex;
 uniform float environment_intensity;
+uniform float studio_reflection_intensity;
 uniform float use_environment;
 uniform texture2d diffuse_tex;
 uniform texture2d normal_tex;
@@ -331,13 +332,13 @@ float4 PSModel(ModelOutput v) : TARGET {
     float3 environment = float3(0.0, 0.0, 0.0);
     if (specularEnabled) {
         float3 reflectionDirection = reflect(-V, N);
-        // Prefer the user-provided environment map. If none is selected,
-        // use a built-in studio setup so metallic materials still receive
-        // softbox reflections with the default settings.
-        float3 environmentRadiance = use_environment > 0.5
-            ? SampleEnvironment(reflectionDirection, rough)
-            : SampleStudioEnvironment(reflectionDirection, rough);
-        environment = environmentRadiance * F * legacySpecularTint * max(environment_intensity, 0.0) *
+        // Studio reflections remain active; the optional map adds a separate layer.
+        float3 studioRadiance = SampleStudioEnvironment(reflectionDirection, rough) *
+                                max(studio_reflection_intensity, 0.0);
+        float3 mapRadiance = use_environment > 0.5
+            ? SampleEnvironment(reflectionDirection, rough) * max(environment_intensity, 0.0)
+            : float3(0.0, 0.0, 0.0);
+        environment = (studioRadiance + mapRadiance) * F * legacySpecularTint *
                       max(specular_intensity, 0.0);
     }
     // illum 0 is unlit; illum 1 is diffuse-only. Models 2-10 use the
