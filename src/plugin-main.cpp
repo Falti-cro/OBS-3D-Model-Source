@@ -103,6 +103,8 @@ struct ModelSource {
     gs_eparam_t *param_environment_intensity = nullptr;
     gs_eparam_t *param_use_environment = nullptr;
     gs_eparam_t *param_diffuse_tex = nullptr;
+    gs_eparam_t *param_normal_tex = nullptr;
+    gs_eparam_t *param_use_normal_map = nullptr;
     gs_eparam_t *param_ambient_color = nullptr;
     gs_eparam_t *param_specular_color = nullptr;
     gs_eparam_t *param_emissive_color = nullptr;
@@ -129,6 +131,7 @@ struct ModelSource {
         obj::Material material;
         gs_vertbuffer_t *vertex_buffer = nullptr;
         gs_texture_t *texture = nullptr;
+        gs_texture_t *normal_texture = nullptr;
         gs_texture_t *metallic_texture = nullptr;
         gs_texture_t *roughness_texture = nullptr;
         uint32_t vertex_count = 0;
@@ -1054,6 +1057,7 @@ void release_gpu(ModelSource *data)
     for (auto &material : data->render_materials) {
         if (material.vertex_buffer) gs_vertexbuffer_destroy(material.vertex_buffer);
         if (material.texture) gs_texture_destroy(material.texture);
+        if (material.normal_texture) gs_texture_destroy(material.normal_texture);
         if (material.metallic_texture) gs_texture_destroy(material.metallic_texture);
         if (material.roughness_texture) gs_texture_destroy(material.roughness_texture);
     }
@@ -1129,6 +1133,7 @@ bool upload_mesh(ModelSource *data)
             for (auto &created : data->render_materials) {
                 if (created.vertex_buffer) gs_vertexbuffer_destroy(created.vertex_buffer);
                 if (created.texture) gs_texture_destroy(created.texture);
+                if (created.normal_texture) gs_texture_destroy(created.normal_texture);
                 if (created.metallic_texture) gs_texture_destroy(created.metallic_texture);
                 if (created.roughness_texture) gs_texture_destroy(created.roughness_texture);
             }
@@ -1138,6 +1143,7 @@ bool upload_mesh(ModelSource *data)
             return false;
         }
 
+        if (!item.material.normal_map.empty()) item.normal_texture = gs_texture_create_from_file(item.material.normal_map.c_str());
         if (!item.material.diffuse_map.empty()) {
 
             item.texture = gs_texture_create_from_file(item.material.diffuse_map.c_str());
@@ -1820,6 +1826,8 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_environment_intensity = gs_effect_get_param_by_name(data->effect, "environment_intensity");
         data->param_use_environment = gs_effect_get_param_by_name(data->effect, "use_environment");
         data->param_diffuse_tex = gs_effect_get_param_by_name(data->effect, "diffuse_tex");
+        data->param_normal_tex = gs_effect_get_param_by_name(data->effect, "normal_tex");
+        data->param_use_normal_map = gs_effect_get_param_by_name(data->effect, "use_normal_map");
         data->param_ambient_color = gs_effect_get_param_by_name(data->effect, "ambient_color");
         data->param_specular_color = gs_effect_get_param_by_name(data->effect, "specular_color");
         data->param_emissive_color = gs_effect_get_param_by_name(data->effect, "emissive_color");
@@ -1852,7 +1860,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
             !data->param_light_x || !data->param_light_y || !data->param_light_z ||
             !data->param_light_intensity || !data->param_ambient_intensity || !data->param_specular_intensity ||
             !data->param_environment_tex || !data->param_environment_intensity || !data->param_use_environment ||
-            !data->param_diffuse_tex || !data->param_ambient_color || !data->param_specular_color ||
+            !data->param_diffuse_tex || !data->param_normal_tex || !data->param_use_normal_map || !data->param_ambient_color || !data->param_specular_color ||
             !data->param_emissive_color || !data->param_shininess || !data->param_optical_density ||
             !data->param_illumination_model || !data->param_force_lighting || !data->param_has_ambient || !data->param_has_specular ||
             !data->param_has_emissive || !data->param_has_shininess || !data->param_has_optical_density ||
@@ -2244,6 +2252,8 @@ void source_render(void *opaque, gs_effect_t *)
         gs_effect_set_float(data->param_use_texture, material.texture ? 1.0f : 0.0f);
         gs_effect_set_texture(data->param_diffuse_tex,
                               material.texture ? material.texture : data->fallback_texture);
+        gs_effect_set_float(data->param_use_normal_map, material.normal_texture ? 1.0f : 0.0f);
+        gs_effect_set_texture(data->param_normal_tex, material.normal_texture ? material.normal_texture : data->fallback_texture);
         gs_effect_set_float(data->param_metallic, material.material.metallic);
         gs_effect_set_float(data->param_roughness, material.material.roughness);
         gs_effect_set_float(data->param_use_metallic_map, material.metallic_texture ? 1.0f : 0.0f);

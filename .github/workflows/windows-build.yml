@@ -104,12 +104,13 @@ jobs:
           if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
           & $iscc "/DMyAppVersion=${{ env.PLUGIN_BUILD_VERSION }}" installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-          $setup = Join-Path $pwd "installer-output/setup.exe"
+          $setupName = "OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe"
+          $setup = Join-Path $pwd ("installer-output/" + $setupName)
           if (!(Test-Path $setup)) { throw "Installer not found: $setup" }
 
-      - name: Upload setup.exe
+      - name: Upload versioned installer
         uses: actions/upload-artifact@v6
         with:
           name: OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}
-          path: installer-output/setup.exe
+          path: installer-output/OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error

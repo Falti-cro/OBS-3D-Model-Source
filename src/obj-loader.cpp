@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -94,6 +95,25 @@ std::filesystem::path resolve_texture_path(const std::filesystem::path &mtl_file
     return fallback;
 }
 
+std::string mtl_map_filename(const std::string &value)
+{
+    std::istringstream input(value);
+    std::vector<std::string> tokens; std::string token;
+    while (input >> token) tokens.push_back(token);
+    size_t i = 0;
+    auto is_number = [](const std::string &v) { char *end = nullptr; std::strtof(v.c_str(), &end); return !v.empty() && end && *end == '\0'; };
+    while (i < tokens.size() && !tokens[i].empty() && tokens[i][0] == '-') {
+        const std::string option = tokens[i++]; int count = 0;
+        if (option == "-s" || option == "-o" || option == "-t") { while (i < tokens.size() && count < 3 && is_number(tokens[i])) { ++i; ++count; } }
+        else if (option == "-mm") { while (i < tokens.size() && count < 2 && is_number(tokens[i])) { ++i; ++count; } }
+        else if (option == "-clamp" || option == "-blendu" || option == "-blendv" || option == "-cc" || option == "-texres" || option == "-bm" || option == "-boost" || option == "-imfchan" || option == "-type") { if (i < tokens.size()) ++i; }
+        else { --i; break; }
+    }
+    if (i == 0) return value;
+    std::string result; for (; i < tokens.size(); ++i) { if (!result.empty()) result += ' '; result += tokens[i]; }
+    return result.empty() ? value : result;
+}
+
 void load_mtl(const std::filesystem::path &file, Mesh &mesh)
 {
 
@@ -169,26 +189,18 @@ void load_mtl(const std::filesystem::path &file, Mesh &mesh)
             row >> transparency;
             current->opacity = 1.0f - transparency;
 
-        } else if (current && (tag == "map_Kd" || tag == "map_Pm" || tag == "map_Pr")) {
-            std::string value;
-            std::getline(row >> std::ws, value);
-
+        } else if (current && (tag == "map_Kd" || tag == "map_Pm" || tag == "map_Pr" || tag == "norm" || tag == "map_Bump" || tag == "bump")) {
+            std::string value; std::getline(row >> std::ws, value);
+            value = mtl_map_filename(value);
             if (!value.empty()) {
-                const std::string resolved = resolve_texture_path(file, value).string();
-                ++parsed_maps;
+                const std::string resolved = resolve_texture_path(file, value).string(); ++parsed_maps;
                 if (tag == "map_Kd") current->diffuse_map = resolved;
                 else if (tag == "map_Pm") current->metallic_map = resolved;
-                else current->roughness_map = resolved;
-
-            } else {
-
+                else if (tag == "map_Pr") current->roughness_map = resolved;
+                else current->normal_map = resolved;
             }
-        } else if (tag.rfind("map_", 0) == 0 || tag == "bump" || tag == "map_Bump" ||
-                   tag == "norm" || tag == "disp" || tag == "decal" || tag == "refl" || tag == "map_d") {
-            std::string value;
-            std::getline(row >> std::ws, value);
-
-        } else {
+        } else if (tag.rfind("map_", 0) == 0 || tag == "disp" || tag == "decal" || tag == "refl" || tag == "map_d") {
+            std::string value; std::getline(row >> std::ws, value);        } else {
 
         }
     }

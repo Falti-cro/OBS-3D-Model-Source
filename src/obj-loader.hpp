@@ -12,6 +12,7 @@ struct Vertex {
 struct Material {
     std::string name;
     std::string diffuse_map;
+    std::string normal_map;
     std::string metallic_map;
     std::string roughness_map;
     std::array<float, 3> ambient{0.0f, 0.0f, 0.0f};

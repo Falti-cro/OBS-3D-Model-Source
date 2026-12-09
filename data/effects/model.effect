@@ -35,6 +35,8 @@ uniform texture2d environment_tex;
 uniform float environment_intensity;
 uniform float use_environment;
 uniform texture2d diffuse_tex;
+uniform texture2d normal_tex;
+uniform float use_normal_map;
 uniform texture2d metallic_tex;
 uniform texture2d roughness_tex;
 uniform float4 ambient_color;
@@ -206,6 +208,14 @@ float4 PSModel(ModelOutput v) : TARGET {
         rough = clamp(roughness_tex.Sample(textureSampler, v.uv).r, 0.04, 1.0);
 
     float3 N = normalize(v.normal);
+    if (use_normal_map > 0.5) {
+        float3 dp1 = ddx(v.view_pos); float3 dp2 = ddy(v.view_pos);
+        float2 duv1 = ddx(v.uv); float2 duv2 = ddy(v.uv);
+        float3 T = normalize(dp1 * duv2.y - dp2 * duv1.y);
+        float3 B = normalize(-dp1 * duv2.x + dp2 * duv1.x);
+        float3 tn = normalize(normal_tex.Sample(textureSampler, v.uv).xyz * 2.0 - 1.0);
+        N = normalize(T * tn.x + B * tn.y + N * tn.z);
+    }
     float3 V = normalize(float3(0.0, 0.0, 1.0));
     // Light direction is defined in world space and must remain fixed when
     // the camera moves. Normals above are transformed into view space, so
@@ -247,9 +257,9 @@ float4 PSModel(ModelOutput v) : TARGET {
     float ior = max(optical_density, 1.0);
     float dielectricF0 = has_optical_density > 0.5
         ? pow((ior - 1.0) / (ior + 1.0), 2.0) : 0.04;
-    float3 F0 = has_specular > 0.5
-        ? saturate(specular_color.rgb)
-        : lerp(float3(dielectricF0, dielectricF0, dielectricF0), base_color.rgb, metal);
+    // Legacy MTL Ks is a specular tint, not the PBR normal-incidence F0 value.
+    float3 F0 = lerp(float3(dielectricF0, dielectricF0, dielectricF0), base_color.rgb, metal);
+    float3 legacySpecularTint = has_specular > 0.5 ? saturate(specular_color.rgb) : float3(1.0, 1.0, 1.0);
     float3 F = FresnelSchlick(HdotV, F0);
     float a = rough * rough;
     float D = DistributionGGX(NdotH, a);
@@ -257,7 +267,7 @@ float4 PSModel(ModelOutput v) : TARGET {
     float G = GeometrySchlickGGX(NdotV, k) * GeometrySchlickGGX(max(NdotL, 0.001), k);
     float3 specular = (D * G * F) / max(4.0 * NdotV * max(NdotL, 0.001), 0.001);
     bool specularEnabled = illumination_model >= 2.0 || force_lighting > 0.5;
-    specular *= specularEnabled ? max(specular_intensity, 0.0) : 0.0;
+    specular *= specularEnabled ? max(specular_intensity, 0.0) * legacySpecularTint : 0.0;
     float3 diffuseWeight = (1.0 - F) * (1.0 - metal);
     float3 direct = (diffuseWeight * base_color.rgb / 3.14159265 + specular) *
                     NdotL * max(light_intensity, 0.0);
@@ -276,7 +286,7 @@ float4 PSModel(ModelOutput v) : TARGET {
     float pointG = GeometrySchlickGGX(NdotV, k) * GeometrySchlickGGX(max(pointNdotL, 0.001), k);
     float3 pointSpecular = (pointD * pointG * pointF) /
         max(4.0 * NdotV * max(pointNdotL, 0.001), 0.001);
-    pointSpecular *= specularEnabled ? max(specular_intensity, 0.0) : 0.0;
+    pointSpecular *= specularEnabled ? max(specular_intensity, 0.0) * legacySpecularTint : 0.0;
     float pointFalloff = 1.0 / (1.0 + max(point_light_attenuation, 0.0) * 0.001 * pointDistance * pointDistance);
     float3 pointDirect = (diffuseWeight * base_color.rgb / 3.14159265 + pointSpecular) *
         pointNdotL * max(point_light_intensity, 0.0) * pointFalloff * point_light_color.rgb;
@@ -290,7 +300,7 @@ float4 PSModel(ModelOutput v) : TARGET {
     if (use_environment > 0.5 && specularEnabled) {
         float3 reflectionDirection = reflect(-V, N);
         float3 environmentRadiance = SampleEnvironment(reflectionDirection, rough);
-        environment = environmentRadiance * F * max(environment_intensity, 0.0) *
+        environment = environmentRadiance * F * legacySpecularTint * max(environment_intensity, 0.0) *
                       max(specular_intensity, 0.0);
     }
     // illum 0 is unlit; illum 1 is diffuse-only. Models 2-10 use the
