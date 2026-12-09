@@ -8,7 +8,6 @@
 #include <QWidget>
 #include <QKeyEvent>
 #include <QSlider>
-#include <QSignalBlocker>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
@@ -714,53 +713,10 @@ class CameraInteractionOverlay final : public QWidget {
         return normalized({1.0 + cosine, axis.x, axis.y, axis.z});
     }
 
-    static Quaternion orientationFromEulerDegrees(const float rotation[3])
-    {
-        constexpr double toRadians = 0.01745329251994329577;
-        const double hx = rotation[0] * toRadians * 0.5;
-        const double hy = rotation[1] * toRadians * 0.5;
-        const double hz = rotation[2] * toRadians * 0.5;
-        const Quaternion qx{std::cos(hx), std::sin(hx), 0.0, 0.0};
-        const Quaternion qy{std::cos(hy), 0.0, std::sin(hy), 0.0};
-        const Quaternion qz{std::cos(hz), 0.0, 0.0, std::sin(hz)};
-        // The shader applies X, then Y, then Z to each vertex: Rz * Ry * Rx.
-        return normalized(multiply(qz, multiply(qy, qx)));
-    }
-
-    static std::array<double, 3> eulerDegreesFromOrientation(const Quaternion &input)
-    {
-        const Quaternion q = normalized(input);
-            const double sinY = std::clamp(2.0 * (q.w*q.y - q.z*q.x), -1.0, 1.0);
-            double rotationX = 0.0;
-            double rotationZ = 0.0;
-            if (sinY > 0.9999999) {
-                // At +90 degrees, X and Z collapse into one Euler degree of freedom.
-                // Choose X=0 and retain their combined orientation in Z.
-                rotationZ = std::atan2(-2.0 * (q.x*q.y - q.w*q.z),
-                                        2.0 * (q.x*q.z + q.w*q.y));
-            } else if (sinY < -0.9999999) {
-                // At -90 degrees the combined angle has the opposite matrix sign.
-                rotationZ = std::atan2(-2.0 * (q.x*q.y - q.w*q.z),
-                                       -2.0 * (q.x*q.z + q.w*q.y));
-            } else {
-                rotationX = std::atan2(2.0 * (q.w*q.x + q.y*q.z),
-                                      1.0 - 2.0 * (q.x*q.x + q.y*q.y));
-                rotationZ = std::atan2(2.0 * (q.w*q.z + q.x*q.y),
-                                      1.0 - 2.0 * (q.y*q.y + q.z*q.z));
-            }
-            constexpr double toDegrees = 57.295779513082320876;
-            auto wrap = [](double degrees) {
-                degrees = std::fmod(degrees, 360.0);
-                return degrees < 0.0 ? degrees + 360.0 : degrees;
-            };
-            return {wrap(rotationX * toDegrees),
-                    wrap(std::asin(sinY) * toDegrees),
-                    wrap(rotationZ * toDegrees)};
-    }
 
 public:
     CameraInteractionOverlay(ModelSource *source, QWidget *preview, QWidget *dialog)
-        : QWidget(dialog), source_(source), preview_(preview), dialog_(dialog)
+        : QWidget(dialog), source_(source), preview_(preview)
     {
         setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
                        Qt::WindowDoesNotAcceptFocus);
@@ -980,69 +936,6 @@ private:
         obs_data_release(settings);
     }
 
-    void syncRotationControls()
-    {
-        if (!dialog_ || !source_)
-            return;
-
-        const char *labels[] = {"Rotation X", "Rotation Y", "Rotation Z"};
-        const auto euler = eulerDegreesFromOrientation(
-            {source_->orientation.w, source_->orientation.x,
-             source_->orientation.y, source_->orientation.z});
-        const double values[] = {euler[0], euler[1], euler[2]};
-        for (int axis = 0; axis < 3; ++axis) {
-            const auto labelWidgets = dialog_->findChildren<QLabel *>();
-            for (QLabel *label : labelWidgets) {
-                if (!label || label->text() != QString::fromLatin1(labels[axis]))
-                    continue;
-
-                QWidget *rowParent = label->parentWidget();
-                QFormLayout *form = rowParent
-                    ? qobject_cast<QFormLayout *>(rowParent->layout()) : nullptr;
-                if (!form)
-                    continue;
-
-                int row = -1;
-                QFormLayout::ItemRole role = QFormLayout::LabelRole;
-                form->getWidgetPosition(label, &row, &role);
-                if (row < 0)
-                    continue;
-
-                QLayoutItem *fieldItem = form->itemAt(row, QFormLayout::FieldRole);
-                QDoubleSpinBox *spin = nullptr;
-                QSlider *slider = nullptr;
-                if (fieldItem) {
-                    if (QWidget *fieldWidget = fieldItem->widget()) {
-                        spin = fieldWidget->findChild<QDoubleSpinBox *>();
-                        slider = fieldWidget->findChild<QSlider *>();
-                    } else if (QLayout *fieldLayout = fieldItem->layout()) {
-                        for (int item = 0; item < fieldLayout->count(); ++item) {
-                            QWidget *child = fieldLayout->itemAt(item)->widget();
-                            if (!child)
-                                continue;
-                            if (!spin)
-                                spin = qobject_cast<QDoubleSpinBox *>(child);
-                            if (!slider)
-                                slider = qobject_cast<QSlider *>(child);
-                        }
-                    }
-                }
-
-                // Reflect the quaternion's Euler readout without feeding the
-                // rounded UI slider value back into the authoritative quaternion.
-                if (spin) {
-                    QSignalBlocker spinBlocker(spin);
-                    spin->setValue(values[axis]);
-                }
-                if (slider) {
-                    QSignalBlocker sliderBlocker(slider);
-                    slider->setValue(static_cast<int>(std::lround(values[axis])));
-                }
-                break;
-            }
-        }
-    }
-
     void finishInteraction()
     {
         if (active_button_ == Qt::NoButton)
@@ -1058,7 +951,6 @@ private:
 
     ModelSource *source_ = nullptr;
     QPointer<QWidget> preview_;
-    QPointer<QWidget> dialog_;
     Qt::MouseButton active_button_ = Qt::NoButton;
     QPoint last_position_;
     Vec3 last_trackball_point_{};
