@@ -135,6 +135,57 @@ static void write_quaternion_settings(obs_data_t *settings, const ModelQuaternio
     obs_data_set_double(settings, "orientation_z", q.z);
 }
 
+static constexpr double kLightPi = 3.14159265358979323846;
+
+static void light_angles_from_xyz(double x, double y, double z,
+                                  double &azimuth, double &elevation)
+{
+    const double length = std::sqrt(x*x + y*y + z*z);
+    if (length < 1.0e-8) {
+        azimuth = 0.0;
+        elevation = 0.0;
+        return;
+    }
+    azimuth = std::atan2(x, z) * 180.0 / kLightPi;
+    elevation = std::asin(std::clamp(y / length, -1.0, 1.0)) * 180.0 / kLightPi;
+}
+
+static void ensure_light_angles(obs_data_t *settings)
+{
+    if (obs_data_has_user_value(settings, "light_azimuth") &&
+        obs_data_has_user_value(settings, "light_elevation"))
+        return;
+
+    double azimuth = 0.0, elevation = 0.0;
+    light_angles_from_xyz(obs_data_get_double(settings, "light_x"),
+                          obs_data_get_double(settings, "light_y"),
+                          obs_data_get_double(settings, "light_z"),
+                          azimuth, elevation);
+    obs_data_set_double(settings, "light_azimuth", azimuth);
+    obs_data_set_double(settings, "light_elevation", elevation);
+}
+
+static void set_light_angles_from_xyz(obs_data_t *settings,
+                                      double x, double y, double z)
+{
+    double azimuth = 0.0, elevation = 0.0;
+    light_angles_from_xyz(x, y, z, azimuth, elevation);
+    obs_data_set_double(settings, "light_azimuth", azimuth);
+    obs_data_set_double(settings, "light_elevation", elevation);
+}
+
+static void light_direction_from_settings(obs_data_t *settings, float direction[3])
+{
+    ensure_light_angles(settings);
+    const double azimuth = obs_data_get_double(settings, "light_azimuth") * kLightPi / 180.0;
+    const double elevation = std::clamp(obs_data_get_double(settings, "light_elevation"),
+                                        -90.0, 90.0) * kLightPi / 180.0;
+    const double horizontal = std::cos(elevation);
+    direction[0] = static_cast<float>(std::sin(azimuth) * horizontal);
+    direction[1] = static_cast<float>(std::sin(elevation));
+    direction[2] = static_cast<float>(std::cos(azimuth) * horizontal);
+}
+
 struct ModelSource {
     obs_source_t *source = nullptr;
     std::string source_name;
@@ -2013,9 +2064,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->preview_show_floor = obs_data_get_bool(settings, "preview_show_floor");
     data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
-    data->light_direction[0] = static_cast<float>(obs_data_get_double(settings, "light_x"));
-    data->light_direction[1] = static_cast<float>(obs_data_get_double(settings, "light_y"));
-    data->light_direction[2] = static_cast<float>(obs_data_get_double(settings, "light_z"));
+    light_direction_from_settings(settings, data->light_direction);
     data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
     data->point_light_enabled = obs_data_get_bool(settings, "point_light_enabled");
     data->point_light_position[0] = static_cast<float>(obs_data_get_double(settings, "point_light_x"));
@@ -2217,6 +2266,7 @@ void source_destroy(void *opaque)
 void source_update(void *opaque, obs_data_t *settings)
 {
     auto *data = static_cast<ModelSource *>(opaque);
+    ensure_light_angles(settings);
     const bool restoring_snapshot = consume_pending_restore(data->source_name);
     const char *path = obs_data_get_string(settings, "obj_path");
     std::string new_path = path ? path : "";
@@ -2274,6 +2324,7 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "light_x", -0.63);
         obs_data_set_double(settings, "light_y", -0.36);
         obs_data_set_double(settings, "light_z", 0.78);
+        set_light_angles_from_xyz(settings, -0.63, -0.36, 0.78);
         obs_data_set_double(settings, "light_intensity", 4.0);
         obs_data_set_bool(settings, "point_light_enabled", false);
         obs_data_set_double(settings, "point_light_x", 0.0);
@@ -2343,9 +2394,7 @@ void source_update(void *opaque, obs_data_t *settings)
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
     data->preview_show_floor = obs_data_get_bool(settings, "preview_show_floor");
-    data->light_direction[0] = static_cast<float>(obs_data_get_double(settings, "light_x"));
-    data->light_direction[1] = static_cast<float>(obs_data_get_double(settings, "light_y"));
-    data->light_direction[2] = static_cast<float>(obs_data_get_double(settings, "light_z"));
+    light_direction_from_settings(settings, data->light_direction);
     data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
     data->point_light_enabled = obs_data_get_bool(settings, "point_light_enabled");
     data->point_light_position[0] = static_cast<float>(obs_data_get_double(settings, "point_light_x"));
@@ -2945,9 +2994,8 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_t *lighting = obs_properties_create();
     obs_properties_add_bool(lighting, "force_lighting", "Override MTL Illumination (Force Lighting)");
     obs_properties_add_float_slider(lighting, "light_intensity", "Main Light Intensity", 0.0, 10.0, 0.01);
-    obs_properties_add_float_slider(lighting, "light_x", "Main Light Direction X", -1.0, 1.0, 0.01);
-    obs_properties_add_float_slider(lighting, "light_y", "Main Light Direction Y", -1.0, 1.0, 0.01);
-    obs_properties_add_float_slider(lighting, "light_z", "Main Light Direction Z", -1.0, 1.0, 0.01);
+    obs_properties_add_float_slider(lighting, "light_azimuth", "Azimuth (°)", -180.0, 180.0, 0.1);
+    obs_properties_add_float_slider(lighting, "light_elevation", "Elevation (°)", -90.0, 90.0, 0.1);
     obs_properties_add_float_slider(lighting, "ambient_intensity", "Ambient Intensity", 0.0, 3.0, 0.01);
     obs_properties_add_float_slider(lighting, "specular_intensity", "Specular Intensity", 0.0, 20.0, 0.01);
     obs_properties_add_float_slider(lighting, "studio_reflection_intensity", "Studio Reflection Intensity", 0.0, 10.0, 0.01);
@@ -3006,6 +3054,9 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "light_x", -0.63);
     obs_data_set_default_double(settings, "light_y", -0.36);
     obs_data_set_default_double(settings, "light_z", 0.78);
+    // Migration initializes these from the stored XYZ direction on first load.
+    obs_data_set_default_double(settings, "light_azimuth", 0.0);
+    obs_data_set_default_double(settings, "light_elevation", 0.0);
     obs_data_set_default_double(settings, "light_intensity", 4.0);
     obs_data_set_default_bool(settings, "point_light_enabled", false);
     obs_data_set_default_double(settings, "point_light_x", 0.0);
