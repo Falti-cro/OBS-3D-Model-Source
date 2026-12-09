@@ -891,16 +891,24 @@ private:
                     continue;
 
                 QLayoutItem *fieldItem = form->itemAt(row, QFormLayout::FieldRole);
-                QWidget *field = fieldItem ? fieldItem->widget() : nullptr;
-                if (!field)
-                    continue;
+                QDoubleSpinBox *spin = nullptr;
+                if (fieldItem) {
+                    if (QWidget *fieldWidget = fieldItem->widget()) {
+                        spin = fieldWidget->findChild<QDoubleSpinBox *>();
+                    } else if (QLayout *fieldLayout = fieldItem->layout()) {
+                        for (int item = 0; item < fieldLayout->count() && !spin; ++item) {
+                            QWidget *child = fieldLayout->itemAt(item)->widget();
+                            if (child)
+                                spin = qobject_cast<QDoubleSpinBox *>(child);
+                        }
+                    }
+                }
 
                 // OBS connects its float slider to the paired spin box.
                 // Updating the spin box therefore updates both controls and
                 // routes the final value through OBS' normal settings view.
-                const auto spinBoxes = field->findChildren<QDoubleSpinBox *>();
-                if (!spinBoxes.empty())
-                    spinBoxes.front()->setValue(std::round(values[axis]));
+                if (spin)
+                    spin->setValue(std::round(values[axis]));
                 break;
             }
         }
