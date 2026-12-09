@@ -193,6 +193,32 @@ float3 SampleEnvironment(float3 reflectionDirection, float roughnessValue)
     return (center * 4.0 + north + south + east + west) / 8.0;
 }
 
+float StudioLightLobe(float3 direction, float3 lightDirection, float exponent)
+{
+    return pow(saturate(dot(normalize(direction), normalize(lightDirection))), exponent);
+}
+
+// Procedural studio reflection used when no external environment map is selected.
+// Broad softboxes create readable metal highlights without requiring an asset file.
+float3 SampleStudioEnvironment(float3 reflectionDirection, float roughnessValue)
+{
+    float3 R = normalize(reflectionDirection);
+    float broad = lerp(5.0, 22.0, 1.0 - roughnessValue);
+    float tight = lerp(12.0, 90.0, 1.0 - roughnessValue);
+
+    float ceiling = StudioLightLobe(R, float3(-0.15, 0.92, 0.36), broad);
+    float leftStrip = StudioLightLobe(R, float3(-0.82, 0.18, 0.54), tight);
+    float rightStrip = StudioLightLobe(R, float3(0.78, 0.32, 0.52), tight);
+    float frontFill = StudioLightLobe(R, float3(0.05, 0.05, 1.0), broad);
+
+    float3 radiance = float3(0.055, 0.060, 0.070);
+    radiance += ceiling * float3(0.95, 0.97, 1.0) * 0.75;
+    radiance += leftStrip * float3(0.78, 0.86, 1.0) * 1.15;
+    radiance += rightStrip * float3(1.0, 0.82, 0.66) * 0.90;
+    radiance += frontFill * float3(0.82, 0.88, 1.0) * 0.30;
+    return radiance;
+}
+
 float4 PSModel(ModelOutput v) : TARGET {
     float4 base_color = diffuse_color;
     if (use_texture > 0.5)
@@ -303,9 +329,14 @@ float4 PSModel(ModelOutput v) : TARGET {
     float3 ambient = has_ambient > 0.5
         ? ambient_color.rgb * max(ambient_intensity, 0.0) : ambientFallback;
     float3 environment = float3(0.0, 0.0, 0.0);
-    if (use_environment > 0.5 && specularEnabled) {
+    if (specularEnabled) {
         float3 reflectionDirection = reflect(-V, N);
-        float3 environmentRadiance = SampleEnvironment(reflectionDirection, rough);
+        // Prefer the user-provided environment map. If none is selected,
+        // use a built-in studio setup so metallic materials still receive
+        // softbox reflections with the default settings.
+        float3 environmentRadiance = use_environment > 0.5
+            ? SampleEnvironment(reflectionDirection, rough)
+            : SampleStudioEnvironment(reflectionDirection, rough);
         environment = environmentRadiance * F * legacySpecularTint * max(environment_intensity, 0.0) *
                       max(specular_intensity, 0.0);
     }
