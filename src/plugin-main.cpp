@@ -453,8 +453,12 @@ protected:
         // direction used by the renderer.
         // The gizmo points toward the light source, opposite to the
         // direction in which the shader's light rays travel.
-        V3 ray=norm({-source_->light_direction[0],-source_->light_direction[1],
-                     -source_->light_direction[2]});
+        // Keep the renderer's vertical sign convention (so elevation
+        // remains unchanged), but reverse the horizontal compass direction.
+        // The previous full-vector negation made the gizmo's azimuth point
+        // 180 degrees away from the user-facing Azimuth control.
+        V3 ray=norm({source_->light_direction[0],-source_->light_direction[1],
+                     source_->light_direction[2]});
         if(std::sqrt(dot(ray,ray))<0.5) ray=norm({0.4,-0.7,-0.4});
         V3 horizontal=norm({ray.x,0.0,ray.z});
         if(std::sqrt(dot(horizontal,horizontal))<0.5) horizontal={0.0,0.0,1.0};
