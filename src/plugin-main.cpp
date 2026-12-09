@@ -880,11 +880,7 @@ protected:
             const Quaternion step = fromTo(last_trackball_point_, currentPoint);
             drag_orientation_ = normalized(multiply(step, drag_orientation_));
             last_trackball_point_ = currentPoint;
-            const auto euler = eulerDegreesFromOrientation(drag_orientation_);
-            applyValues({{"rotation_x", euler[0]},
-                         {"rotation_y", euler[1]},
-                         {"rotation_z", euler[2]},
-                         {"orientation_w", drag_orientation_.w},
+            applyValues({{"orientation_w", drag_orientation_.w},
                          {"orientation_x", drag_orientation_.x},
                          {"orientation_y", drag_orientation_.y},
                          {"orientation_z", drag_orientation_.z}});
@@ -1053,9 +1049,6 @@ private:
             return;
 
         const std::string sourceName = source_ ? source_->source_name : std::string();
-        if (active_button_ == Qt::LeftButton)
-            syncRotationControls();
-
         active_button_ = Qt::NoButton;
         if (QWidget::mouseGrabber() == this)
             releaseMouse();
@@ -2301,7 +2294,19 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->autorotate_enabled[i].store(obs_data_get_bool(settings, enabled_key));
         data->autorotate_speed[i] = static_cast<float>(obs_data_get_double(settings, speed_key));
     }
+    const bool rotation_controls_versioned =
+        obs_data_has_user_value(settings, "rotation_controls_version");
     data->orientation = quaternion_from_settings(settings, data->rotation);
+    if (!rotation_controls_versioned) {
+        // Older profiles stored absolute Euler angles. Preserve that pose in
+        // the quaternion, then start the new relative-axis controls at zero.
+        for (int axis = 0; axis < 3; ++axis) {
+            data->rotation[axis] = 0.0f;
+            const char *key = axis == 0 ? "rotation_x" : axis == 1 ? "rotation_y" : "rotation_z";
+            obs_data_set_double(settings, key, 0.0);
+        }
+        obs_data_set_int(settings, "rotation_controls_version", 2);
+    }
     data->settings_orientation = data->orientation;
     for (int axis = 0; axis < 3; ++axis)
         data->settings_rotation[axis] = data->rotation[axis];
@@ -2466,9 +2471,10 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "position_x", 0.0);
         obs_data_set_double(settings, "position_y", 0.0);
         obs_data_set_double(settings, "position_z", 0.0);
-        obs_data_set_double(settings, "rotation_x", 180.0);
+        obs_data_set_double(settings, "rotation_x", 0.0);
         obs_data_set_double(settings, "rotation_y", 0.0);
         obs_data_set_double(settings, "rotation_z", 0.0);
+        obs_data_set_int(settings, "rotation_controls_version", 2);
         obs_data_set_double(settings, "orientation_w", 0.0);
         obs_data_set_double(settings, "orientation_x", 1.0);
         obs_data_set_double(settings, "orientation_y", 0.0);
@@ -2615,20 +2621,30 @@ void source_update(void *opaque, obs_data_t *settings)
          std::abs(incoming_orientation.y - old_orientation.y) > 1e-8 ||
          std::abs(incoming_orientation.z - old_orientation.z) > 1e-8);
 
-    if (quaternion_changed) {
+    if (quaternion_changed || path_changed || restoring_snapshot || !has_saved_orientation) {
         data->orientation = incoming_orientation;
-        const auto euler = euler_degrees_from_quaternion(data->orientation);
+    } else if (euler_changed) {
+        // These controls are relative rotations around the model's own axes.
+        // Post-multiplication keeps the axes orthogonal at every orientation,
+        // including the positions where an Euler representation would lock.
+        constexpr double degreesToRadians = 0.01745329251994329577;
         for (int axis = 0; axis < 3; ++axis) {
-            data->rotation[axis] = static_cast<float>(euler[axis]);
-            const char *key = axis == 0 ? "rotation_x" : axis == 1 ? "rotation_y" : "rotation_z";
-            obs_data_set_double(settings, key, euler[axis]);
+            double deltaDegrees = std::remainder(
+                static_cast<double>(data->rotation[axis] - old_settings_rotation[axis]), 360.0);
+            if (std::abs(deltaDegrees) < 1e-10)
+                continue;
+            const double halfAngle = deltaDegrees * degreesToRadians * 0.5;
+            const double sine = std::sin(halfAngle);
+            ModelQuaternion delta;
+            delta.w = std::cos(halfAngle);
+            if (axis == 0) delta.x = sine;
+            else if (axis == 1) delta.y = sine;
+            else delta.z = sine;
+            data->orientation = multiply_quaternion(data->orientation, delta);
         }
-    } else if (euler_changed || !has_saved_orientation) {
-        data->orientation = quaternion_from_euler_degrees(data->rotation);
     } else {
         // No rotation control changed. Keep the live quaternion (which may
-        // have advanced through autorotation) instead of restoring stale
-        // serialized Euler values during an unrelated settings update.
+        // have advanced through autorotation) during unrelated settings updates.
         data->rotation[0] = old_rotation[0];
         data->rotation[1] = old_rotation[1];
         data->rotation[2] = old_rotation[2];
@@ -3121,7 +3137,7 @@ obs_properties_t *source_properties(void *opaque)
 
     obs_properties_t *rotation_group = obs_properties_create();
     for (int i = 0; i < 3; ++i) {
-        const std::string label = std::string("Rotation ") + axes[i];
+        const std::string label = std::string("Rotate ") + axes[i] + " (local axis, relative °)";
         obs_properties_add_float_slider(rotation_group, rot[i], label.c_str(), 0.0, 359.0, 1.0);
     }
     obs_properties_add_group(props, "rotation_group", "Rotation", OBS_GROUP_NORMAL, rotation_group);
@@ -3186,6 +3202,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "rotation_x", 180.0);
     obs_data_set_default_double(settings, "rotation_y", 0.0);
     obs_data_set_default_double(settings, "rotation_z", 0.0);
+    obs_data_set_default_int(settings, "rotation_controls_version", 2);
     obs_data_set_default_double(settings, "orientation_w", 0.0);
     obs_data_set_default_double(settings, "orientation_x", 1.0);
     obs_data_set_default_double(settings, "orientation_y", 0.0);
