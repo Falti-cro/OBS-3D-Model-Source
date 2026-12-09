@@ -762,8 +762,10 @@ private:
         // full display widget (which can include letterboxing).
         const double widgetWidth = std::max(1, preview_ ? preview_->width() : 1);
         const double widgetHeight = std::max(1, preview_ ? preview_->height() : 1);
-        const double renderWidth = std::max(1, source_ ? source_->width : 1);
-        const double renderHeight = std::max(1, source_ ? source_->height : 1);
+        const double renderWidth = static_cast<double>(
+            std::max<uint32_t>(1u, source_ ? source_->width : 1u));
+        const double renderHeight = static_cast<double>(
+            std::max<uint32_t>(1u, source_ ? source_->height : 1u));
         const double renderAspect = renderWidth / renderHeight;
         const double widgetAspect = widgetWidth / widgetHeight;
         if (widgetAspect > renderAspect)
