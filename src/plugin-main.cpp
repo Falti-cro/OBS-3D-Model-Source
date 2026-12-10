@@ -755,6 +755,8 @@ protected:
             last_image_position_ = mapToImageCoordinates(localPosition);
             processed_widget_delta_ = QPointF();
             drag_start_yaw_ = source_->camera_orbit_y;
+            drag_yaw_ = drag_start_yaw_;
+            drag_pitch_ = source_->camera_orbit_x;
 
             const int displayWidth = std::max(1, obsQtDisplay_->width());
             const int displayHeight = std::max(1, obsQtDisplay_->height());
@@ -811,27 +813,30 @@ protected:
                 const double pitchDegreesPerDisplayPixel =
                     85.0 / (0.375 * displayHeight);
                 constexpr double maxPitch = 85.0;
+                const double pitchBefore = drag_pitch_;
                 const double pitch = std::clamp(
-                    static_cast<double>(source_->camera_orbit_x) +
-                        widgetDelta.y() * pitchDegreesPerDisplayPixel,
+                    pitchBefore + widgetDelta.y() * pitchDegreesPerDisplayPixel,
                     -maxPitch, maxPitch);
-                const double yawBefore = source_->camera_orbit_y;
+                const double yawBefore = drag_yaw_;
                 const double yawDelta = -widgetDelta.x() * yawDegreesPerDisplayPixel;
                 const double yaw = std::remainder(yawBefore + yawDelta, 360.0);
 
+                // Keep the drag's accumulated camera angles locally. OBS may
+                // update ModelSource asynchronously, so reading its cached
+                // values for every mouse event can discard intermediate motion.
+                drag_pitch_ = pitch;
+                drag_yaw_ = yaw;
                 processed_widget_delta_ += widgetDelta;
                 blog(LOG_INFO,
                      "[3D Model Source] Mouse MOVE: step=(%.1f, %.1f) "
-                     "processed=(%.1f, %.1f) yawDelta=%.3f yawBefore=%.3f yawTarget=%.3f",
+                     "processed=(%.1f, %.1f) pitchBefore=%.3f pitchTarget=%.3f "
+                     "yawDelta=%.3f yawBefore=%.3f yawTarget=%.3f",
                      widgetDelta.x(), widgetDelta.y(),
                      processed_widget_delta_.x(), processed_widget_delta_.y(),
-                     yawDelta, yawBefore, yaw);
+                     pitchBefore, pitch, yawDelta, yawBefore, yaw);
 
                 applyValues({{"camera_orbit_x", pitch},
                              {"camera_orbit_y", yaw}});
-                blog(LOG_INFO,
-                     "[3D Model Source] Mouse MOVE applied: yawAfter=%.3f",
-                     static_cast<double>(source_->camera_orbit_y));
             } else if (active_button_ == Qt::RightButton ||
                        active_button_ == Qt::MiddleButton) {
                 // Pan values are expressed directly in model-image pixels.
@@ -954,6 +959,8 @@ private:
     QPointF drag_start_position_;
     QPointF processed_widget_delta_;
     double drag_start_yaw_ = 0.0;
+    double drag_yaw_ = 0.0;
+    double drag_pitch_ = 0.0;
     QPointF last_widget_position_;
     QPointF last_image_position_;
 };
