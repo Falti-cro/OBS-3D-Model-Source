@@ -950,18 +950,37 @@ private:
                         continue;
 
                     const double value = obs_data_get_double(settings, setting);
+                    QDoubleSpinBox *spin = nullptr;
+                    QWidget *doubleSlider = nullptr;
                     if (QLayout *fieldLayout = fieldItem->layout()) {
                         for (int i = 0; i < fieldLayout->count(); ++i) {
                             QWidget *fieldWidget = fieldLayout->itemAt(i)->widget();
-                            if (auto *spin = qobject_cast<QDoubleSpinBox *>(fieldWidget)) {
-                                // The spin box is connected to OBS' DoubleSlider,
-                                // so setting it updates both visible controls.
-                                spin->setValue(value);
-                                break;
-                            }
+                            if (auto *spinWidget = qobject_cast<QDoubleSpinBox *>(fieldWidget))
+                                spin = spinWidget;
+                            else if (fieldWidget &&
+                                     std::strcmp(fieldWidget->metaObject()->className(),
+                                                 "DoubleSlider") == 0)
+                                doubleSlider = fieldWidget;
                         }
-                    } else if (auto *spin = qobject_cast<QDoubleSpinBox *>(fieldItem->widget())) {
+                    } else {
+                        spin = qobject_cast<QDoubleSpinBox *>(fieldItem->widget());
+                    }
+
+                    // Update the two existing controls without emitting
+                    // ControlChanged: the source settings were already saved
+                    // during the drag, and must not be overwritten by the
+                    // properties view's older settings snapshot.
+                    if (spin) {
+                        const bool wasBlocked = spin->blockSignals(true);
                         spin->setValue(value);
+                        spin->blockSignals(wasBlocked);
+                    }
+                    if (doubleSlider) {
+                        const bool wasBlocked = doubleSlider->blockSignals(true);
+                        QMetaObject::invokeMethod(doubleSlider, "setDoubleVal",
+                                                  Qt::DirectConnection,
+                                                  Q_ARG(double, value));
+                        doubleSlider->blockSignals(wasBlocked);
                     }
                 }
             }
