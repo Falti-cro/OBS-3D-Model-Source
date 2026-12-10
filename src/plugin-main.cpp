@@ -382,7 +382,7 @@ public:
         setAttribute(Qt::WA_NoSystemBackground);
         setAutoFillBackground(false);
         setStyleSheet(QStringLiteral("background: transparent;"));
-        setFixedSize(224,224);
+        setFixedSize(291,291);
         auto *timer=new QTimer(this);
         connect(timer,&QTimer::timeout,this,[this]() {
             if(preview_ && preview_->isVisible()) {
@@ -458,8 +458,8 @@ protected:
         const double ringHalfWidth=0.052;
         const QColor blueFace(15,105,205,255);
         const QColor blueEdge(75,190,255,255);
-        const QColor goldFace(205,112,0,255);
-        const QColor goldEdge(255,205,45,255);
+        const QColor goldFace(112,35,205,255);
+        const QColor goldEdge(190,125,255,255);
 
         // Four flat faces swept around a circular path: a rectangular band,
         // not a round tube.
@@ -493,8 +493,8 @@ protected:
         rectangularRing(ray,ringV,goldFace,goldEdge);
 
         // Layered corona and flame-like prominences around a textured Sun.
-        sphere(origin,0.31,QColor(255,105,0,28));
-        sphere(origin,0.265,QColor(255,145,0,48));
+        sphere(origin,0.37,QColor(255,125,0,72));
+        sphere(origin,0.32,QColor(255,165,0,105));
         for(int i=0;i<40;++i) {
             const double y=-1.0+2.0*(i+0.5)/40.0;
             const double radial=std::sqrt(std::max(0.0,1.0-y*y));
@@ -503,7 +503,7 @@ protected:
             const double length=0.055+0.065*(0.5+0.5*std::sin(i*2.17));
             cone(direction*0.205,direction*(0.205+length),
                  0.018+(i%3)*0.004,
-                 (i%2)==0 ? QColor(255,115,0,235) : QColor(255,205,35,245),8);
+                 (i%2)==0 ? QColor(255,135,0,255) : QColor(255,225,65,255),8);
         }
 
         constexpr int sunRings=20,sunSegments=40;
@@ -532,9 +532,9 @@ protected:
         const V3 arrowStart=ray*0.17;
         const V3 arrowBase=ray*1.13;
         const V3 arrowTip=ray*1.58;
-        cylinder(arrowStart,arrowBase,0.035,QColor(255,150,0,255),12);
-        cylinder(arrowStart,arrowBase,0.019,QColor(255,220,55,255),12);
-        cone(arrowBase,arrowTip,0.105,QColor(255,190,0,255),16);
+        cylinder(arrowStart,arrowBase,0.048,QColor(255,165,0,255),12);
+        cylinder(arrowStart,arrowBase,0.027,QColor(255,245,125,255),12);
+        cone(arrowBase,arrowTip,0.125,QColor(255,215,35,255),16);
 
         // Fixed isometric camera looking at the origin.
         const V3 camera=norm({3.4,2.7,4.2});
@@ -553,6 +553,9 @@ protected:
         std::sort(tris.begin(),tris.end(),[](const Triangle&a,const Triangle&b){return a.depth<b.depth;});
 
         QPainter painter(this);
+        painter.translate(width()*0.5,height()*0.5);
+        painter.scale(1.30,1.30);
+        painter.translate(-width()*0.5,-height()*0.5);
         // Explicitly erase the previous frame to transparent. Without this,
         // translucent child widgets can accumulate old arrow positions.
         painter.setCompositionMode(QPainter::CompositionMode_Source);
