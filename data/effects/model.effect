@@ -301,7 +301,7 @@ float4 PSModel(ModelOutput v) : TARGET {
     // physically simulated by this real-time renderer.
     float3 emission = has_emissive > 0.5 ? emissive_color.rgb : float3(0.0, 0.0, 0.0);
     if (illumination_model < 0.5 && force_lighting < 0.5)
-        return float4(base_color.rgb + pointDirect + emission, base_color.a * opacity);
+        return float4(base_color.rgb + emission, base_color.a * opacity);
     return float4(ambient + direct + environment + emission, base_color.a * opacity);
 }
 // Lightweight FXAA-style edge smoothing. This is a single additional
