@@ -750,8 +750,24 @@ protected:
             const QPointF localPosition = mouse->position();
 
             active_button_ = mouse->button();
+            drag_start_position_ = localPosition;
             last_widget_position_ = localPosition;
             last_image_position_ = mapToImageCoordinates(localPosition);
+
+            const int displayWidth = std::max(1, obsQtDisplay_->width());
+            const int displayHeight = std::max(1, obsQtDisplay_->height());
+            const double yawDegreesPerDisplayPixel =
+                180.0 / (0.45 * displayWidth);
+            const double pitchDegreesPerDisplayPixel =
+                85.0 / (0.375 * displayHeight);
+            blog(LOG_INFO,
+                 "[3D Model Source] Mouse DOWN: button=%d start=(%.1f, %.1f) "
+                 "OBSQTDisplay=%dx%d yaw=%.6f deg/pixel pitch=%.6f deg/pixel",
+                 static_cast<int>(mouse->button()),
+                 localPosition.x(), localPosition.y(),
+                 displayWidth, displayHeight,
+                 yawDegreesPerDisplayPixel, pitchDegreesPerDisplayPixel);
+
             begin_slider_edit(source_->source_name);
             obsQtDisplay_->grabMouse();
             return true;
@@ -820,6 +836,14 @@ protected:
         if (event->type() == QEvent::MouseButtonRelease) {
             auto *mouse = static_cast<QMouseEvent *>(event);
             if (mouse->button() == active_button_) {
+                const QPointF endPosition = mouse->position();
+                const QPointF totalDelta = endPosition - drag_start_position_;
+                blog(LOG_INFO,
+                     "[3D Model Source] Mouse UP: button=%d end=(%.1f, %.1f) "
+                     "delta=(%.1f, %.1f) pixels",
+                     static_cast<int>(mouse->button()),
+                     endPosition.x(), endPosition.y(),
+                     totalDelta.x(), totalDelta.y());
                 finishInteraction();
                 return true;
             }
@@ -906,6 +930,7 @@ private:
     ModelSource *source_ = nullptr;
     QPointer<QWidget> obsQtDisplay_;
     Qt::MouseButton active_button_ = Qt::NoButton;
+    QPointF drag_start_position_;
     QPointF last_widget_position_;
     QPointF last_image_position_;
 };
