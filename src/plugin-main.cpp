@@ -316,7 +316,7 @@ struct ModelSource {
     float camera_zoom = 1.0f;
     float camera_height = 0.0f;
     float camera_tilt = 0.0f;
-    float camera_fov = 53.13f;
+    float camera_fov = 30.0f;
     float camera_pan_x = 0.0f;
     float camera_pan_y = 0.0f;
     bool preview_show_floor = false;
@@ -2276,7 +2276,7 @@ bool reset_camera_view_clicked(obs_properties_t *, obs_property_t *, void *priv)
     obs_data_set_double(settings, "camera_zoom", 2.0);
     obs_data_set_double(settings, "camera_height", 0.0);
     obs_data_set_double(settings, "camera_tilt", 0.0);
-    obs_data_set_double(settings, "camera_fov", 53.13);
+    obs_data_set_double(settings, "camera_fov", 30.0);
     obs_data_set_double(settings, "camera_pan_x", 0.0);
     obs_data_set_double(settings, "camera_pan_y", 0.0);
     obs_source_update(data->source, settings);
@@ -2308,7 +2308,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     data->camera_fov = static_cast<float>(obs_data_get_double(settings, "camera_fov"));
-    if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 53.13f;
+    if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 30.0f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
     data->preview_show_floor = obs_data_get_bool(settings, "preview_show_floor");
@@ -2566,7 +2566,7 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "camera_zoom", 2.0);
         obs_data_set_double(settings, "camera_height", 0.0);
         obs_data_set_double(settings, "camera_tilt", 0.0);
-        obs_data_set_double(settings, "camera_fov", 53.13);
+        obs_data_set_double(settings, "camera_fov", 30.0);
         obs_data_set_double(settings, "camera_pan_x", 0.0);
         obs_data_set_double(settings, "camera_pan_y", 0.0);
         // Ray-travel direction calibrated from the tested light-gizmo
@@ -2640,7 +2640,7 @@ void source_update(void *opaque, obs_data_t *settings)
     data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     data->camera_fov = static_cast<float>(obs_data_get_double(settings, "camera_fov"));
-    if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 53.13f;
+    if (data->camera_fov < 20.0f || data->camera_fov > 100.0f) data->camera_fov = 30.0f;
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
     data->preview_show_floor = obs_data_get_bool(settings, "preview_show_floor");
