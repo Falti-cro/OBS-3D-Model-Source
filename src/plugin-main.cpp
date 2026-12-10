@@ -295,6 +295,7 @@ struct ModelSource {
     std::shared_ptr<std::atomic<bool>> properties_open =
         std::make_shared<std::atomic<bool>>(false);
     std::atomic<bool> snapshot_valid{false};
+    std::atomic<int> rendering_mode{0}; // 0 = continuous, 1 = static snapshot
     std::chrono::steady_clock::time_point last_snapshot_time{};
     uint32_t width = 1920;
     uint32_t height = 1080;
@@ -2379,6 +2380,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->camera_pan_x = static_cast<float>(obs_data_get_double(settings, "camera_pan_x"));
     data->camera_pan_y = static_cast<float>(obs_data_get_double(settings, "camera_pan_y"));
     data->preview_show_floor = obs_data_get_bool(settings, "preview_show_floor");
+    data->rendering_mode.store(static_cast<int>(obs_data_get_int(settings, "rendering_mode")));
     data->camera_height = static_cast<float>(obs_data_get_double(settings, "camera_height"));
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     light_direction_from_settings(settings, data->light_direction);
@@ -2896,7 +2898,8 @@ void source_render(void *opaque, gs_effect_t *)
     constexpr auto snapshotInterval = std::chrono::milliseconds(33);
     const bool editorOpen = data->properties_open &&
         data->properties_open->load();
-    const bool refreshSnapshot = !data->snapshot_valid.load() ||
+    const bool continuousMode = data->rendering_mode.load() == 0;
+    const bool refreshSnapshot = !data->snapshot_valid.load() || continuousMode ||
         (editorOpen && (data->last_snapshot_time.time_since_epoch().count() == 0 ||
          now - data->last_snapshot_time >= snapshotInterval));
     if (!refreshSnapshot) {
@@ -3201,6 +3204,22 @@ obs_properties_t *source_properties(void *opaque)
     install_light_direction_overlay(data);
     obs_properties_t *props = obs_properties_create();
 
+    // Rendering mode is deliberately the first control: it determines whether
+    // the model remains live in the OBS output or freezes to a cached image.
+    obs_property_t *rendering_mode = obs_properties_add_list(
+        props, "rendering_mode", "Rendering Mode",
+        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+    obs_property_list_add_int(rendering_mode, "Continuous Rendering (live 3D)", 0);
+    obs_property_list_add_int(rendering_mode, "Static Snapshot (low GPU usage)", 1);
+    obs_properties_add_text(
+        props, "rendering_mode_info",
+        "Continuous Rendering: the 3D model is rendered continuously in OBS. "
+        "Autorotation continues after this window closes.\n\n"
+        "Static Snapshot: the preview updates at approximately 30 FPS while "
+        "this window is open. When it closes, OBS keeps the last image; "
+        "3D rendering and autorotation pause until the window is opened again "
+        "or a setting changes.", OBS_TEXT_INFO);
+
     // Keep both file selectors together in one section so their labels and
     // path controls share the same OBS form alignment.
     obs_properties_t *file_group = obs_properties_create();
@@ -3289,6 +3308,9 @@ obs_properties_t *source_properties(void *opaque)
 
 void source_defaults(obs_data_t *settings)
 {
+
+    // Continuous rendering is the default to preserve live 3D and autorotation.
+    obs_data_set_default_int(settings, "rendering_mode", 0);
 
     // Resettable transform defaults. The OBJ path is intentionally not
     // defaulted: OBS' Defaults button must not discard the selected model.
