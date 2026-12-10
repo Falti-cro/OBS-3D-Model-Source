@@ -291,6 +291,10 @@ struct ModelSource {
     float studio_reflection_intensity = 1.0f;
     gs_texrender_t *target = nullptr;
     gs_stagesurf_t *readback = nullptr;
+    std::shared_ptr<std::atomic<bool>> properties_open =
+        std::make_shared<std::atomic<bool>>(false);
+    bool snapshot_valid = false;
+    std::chrono::steady_clock::time_point last_snapshot_time{};
     uint32_t width = 1920;
     uint32_t height = 1080;
     uint32_t vertex_count = 0;
@@ -1161,6 +1165,11 @@ void install_light_direction_overlay(ModelSource *source)
             }
         }
         if (!dialog) return;
+        const auto propertiesOpen = source->properties_open;
+        propertiesOpen->store(true);
+        QObject::connect(dialog, &QObject::destroyed, [propertiesOpen]() {
+            propertiesOpen->store(false);
+        });
         const auto children = dialog->findChildren<QWidget *>();
         for (QWidget *display : children) {
             if (std::strcmp(display->metaObject()->className(), "OBSQTDisplay") != 0)
@@ -2648,6 +2657,9 @@ void source_update(void *opaque, obs_data_t *settings)
         }
     }
 
+    // Settings changes require one fresh frame even when the editor is closed.
+    data->snapshot_valid = false;
+
     // Snapshot after new-file defaults have been applied. This keeps Undo/Redo
     // consistent: undo restores the previous model and its exact parameters.
     obs_data_t *new_snapshot = create_settings_snapshot(settings);
@@ -2874,12 +2886,34 @@ void source_render(void *opaque, gs_effect_t *)
     if (!data || !data->target || !data->effect || data->render_materials.empty() || !data->vertex_count)
         return;
 
-    // OBS may render this source into an intermediate texture when scene-item
-    // cropping is active. Preserve the caller's rasterizer state so the
-    // subsequent OBS blit is not affected by this source's model/sprite passes.
+    // OBS output always samples the last completed model render. While the
+    // Properties dialog is open, refresh that render at 30 FPS; otherwise keep
+    // the cached image indefinitely. The editor and OBS output share this
+    // callback, so whichever render call arrives first performs the refresh.
     const gs_cull_mode caller_cull_mode = gs_get_cull_mode();
-
     const auto now = std::chrono::steady_clock::now();
+    constexpr auto snapshotInterval = std::chrono::milliseconds(33);
+    const bool editorOpen = data->properties_open &&
+        data->properties_open->load();
+    const bool refreshSnapshot = !data->snapshot_valid ||
+        (editorOpen && (data->last_snapshot_time.time_since_epoch().count() == 0 ||
+         now - data->last_snapshot_time >= snapshotInterval));
+    if (!refreshSnapshot) {
+        gs_texture_t *cachedTexture = gs_texrender_get_texture(data->target);
+        if (cachedTexture) {
+            gs_set_cull_mode(GS_NEITHER);
+            gs_effect_set_float(data->param_width, static_cast<float>(data->width));
+            gs_effect_set_float(data->param_height, static_cast<float>(data->height));
+            gs_effect_set_texture(data->param_target_tex, cachedTexture);
+            while (gs_effect_loop(data->effect, "Draw"))
+                gs_draw_sprite_subregion(cachedTexture, 0, 0, 0,
+                                         data->width, data->height);
+        }
+        gs_set_cull_mode(caller_cull_mode);
+        return;
+    }
+    data->last_snapshot_time = now;
+
     if (data->has_last_render_time) {
         double elapsed = std::chrono::duration<double>(now - data->last_render_time).count();
         // Avoid a large angle jump after OBS has stopped rendering this source.
@@ -3035,6 +3069,7 @@ void source_render(void *opaque, gs_effect_t *)
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
+    data->snapshot_valid = true;
 
     if (caller_state_changed) {
         gs_rect restored_viewport{};
