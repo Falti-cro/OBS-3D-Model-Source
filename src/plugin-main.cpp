@@ -2686,6 +2686,10 @@ void source_update(void *opaque, obs_data_t *settings)
         }
     }
 
+    // Rendering mode is a live source setting; source_create only reads its initial value.
+    // Keep the runtime mode synchronized whenever OBS applies Properties or Undo/Redo settings.
+    data->rendering_mode.store(static_cast<int>(obs_data_get_int(settings, "rendering_mode")));
+
     // Settings changes require one fresh frame even when the editor is closed.
     data->snapshot_valid.store(false);
 
