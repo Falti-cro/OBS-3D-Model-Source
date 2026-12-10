@@ -19,6 +19,7 @@
 #include <QImageReader>
 #include <QImage>
 #include <QMouseEvent>
+#include <QToolTip>
 #include <QWheelEvent>
 
 #include <QCoreApplication>
@@ -377,11 +378,12 @@ public:
         setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
                        Qt::WindowDoesNotAcceptFocus);
         setObjectName(QStringLiteral("3dModelLightDirectionOverlay"));
-        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setMouseTracking(true);
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_NoSystemBackground);
         setAutoFillBackground(false);
         setStyleSheet(QStringLiteral("background: transparent;"));
+        setCursor(Qt::ArrowCursor);
         setFixedSize(291,291);
         auto *timer=new QTimer(this);
         connect(timer,&QTimer::timeout,this,[this]() {
@@ -446,13 +448,24 @@ protected:
 
         const V3 origin{0,0,0};
 
-        // The Sun stays fixed. Both rectangular rings share one radius and
-        // rotate together with the live light-direction arrow.
+        // The blue ring is the elevation plane at the current azimuth.
+        // The violet ring is the horizontal azimuth circle.
+        double azimuth=0.0, elevation=0.0;
+        if (source_->source) {
+            obs_data_t *settings=obs_source_get_settings(source_->source);
+            if (settings) {
+                ensure_light_angles(settings);
+                azimuth=obs_data_get_double(settings,"light_azimuth");
+                elevation=obs_data_get_double(settings,"light_elevation");
+                obs_data_release(settings);
+            }
+        }
+        const double azRad=azimuth*kLightPi/180.0;
+        const V3 horizontal{std::sin(azRad),0.0,std::cos(azRad)};
+        const V3 vertical{0.0,1.0,0.0};
+        const V3 worldX{1.0,0.0,0.0}, worldZ{0.0,0.0,1.0};
         V3 ray=norm({source_->light_direction[0],-source_->light_direction[1],
                      source_->light_direction[2]});
-        V3 reference=std::abs(ray.y)<0.88 ? V3{0,1,0}:V3{1,0,0};
-        V3 ringU=norm(cross(ray,reference));
-        V3 ringV=norm(cross(ray,ringU));
 
         const double ringRadius=0.86;
         const double ringHalfWidth=0.052;
@@ -489,8 +502,8 @@ protected:
 
         // Orthogonal circular rings, identical radii, both planes containing
         // the light-direction axis so the pair follows the arrow.
-        rectangularRing(ray,ringU,blueFace,blueEdge);
-        rectangularRing(ray,ringV,goldFace,goldEdge);
+        rectangularRing(horizontal,vertical,blueFace,blueEdge);
+        rectangularRing(worldX,worldZ,goldFace,goldEdge);
 
         // Layered corona and flame-like prominences around a textured Sun.
         sphere(origin,0.37,QColor(255,125,0,72));
@@ -578,11 +591,137 @@ protected:
             painter.setBrush(color);
             painter.drawPolygon(polygon);
         }
+        if (hoverRing_ != Ring::None || activeRing_ != Ring::None) {
+            const Ring ring = activeRing_ != Ring::None ? activeRing_ : hoverRing_;
+            const QString label = ring == Ring::Elevation ? QStringLiteral("Elevation") : QStringLiteral("Azimuth");
+            const double value = ring == Ring::Elevation ? elevation : azimuth;
+            painter.resetTransform();
+            painter.setPen(QPen(ring == Ring::Elevation ? QColor(120,210,255) : QColor(205,150,255), 1.5));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(rect().adjusted(2,2,-2,-2),8,8);
+            setToolTip(QStringLiteral("%1: %2° — drag to adjust").arg(label).arg(value,0,'f',1));
+        }
+    }
 
-
+    enum class Ring { None, Elevation, Azimuth };
+    QPointF projectGizmoPoint(const V3 &p) const {
+        const V3 camera=norm({3.4,2.7,4.2});
+        const V3 right=norm(cross({0,1,0},camera));
+        const V3 up=norm(cross(camera,right));
+        const double depth=dot(p,camera);
+        const double denom=3.0-depth;
+        const double focal=126.0;
+        const double x=width()*0.5+focal*dot(p,right)/denom;
+        const double y=height()*0.54-focal*dot(p,up)/denom;
+        return QPointF(width()*0.5+(x-width()*0.5)*1.30,
+                       height()*0.5+(y-height()*0.5)*1.30);
+    }
+    double nearestRingParameter(const QPointF &pos, Ring ring, double azimuth) const {
+        const double az=azimuth*kLightPi/180.0;
+        const V3 horizontal{std::sin(az),0.0,std::cos(az)};
+        const V3 vertical{0.0,1.0,0.0};
+        const V3 x{1.0,0.0,0.0}, z{0.0,0.0,1.0};
+        double best=1.0e30, parameter=0.0;
+        for(int i=0;i<360;++i) {
+            const double t=2.0*kLightPi*i/360.0;
+            const V3 p=ring==Ring::Elevation
+                ? (horizontal*std::cos(t)+vertical*std::sin(t))*0.86
+                : (x*std::cos(t)+z*std::sin(t))*0.86;
+            const QPointF q=projectGizmoPoint(p);
+            const double dx=q.x()-pos.x(),dy=q.y()-pos.y();
+            const double d=dx*dx+dy*dy;
+            if(d<best){best=d;parameter=t*180.0/kLightPi;}
+        }
+        return best<=24.0*24.0 ? parameter : std::numeric_limits<double>::quiet_NaN();
+    }
+    void mousePressEvent(QMouseEvent *event) override {
+        if(event->button()!=Qt::LeftButton || !source_ || !source_->source) return;
+        obs_data_t *settings=obs_source_get_settings(source_->source);
+        if(!settings) return;
+        ensure_light_angles(settings);
+        const double az=obs_data_get_double(settings,"light_azimuth");
+        const double el=obs_data_get_double(settings,"light_elevation");
+        obs_data_release(settings);
+        const double blue=nearestRingParameter(event->position(),Ring::Elevation,az);
+        const double violet=nearestRingParameter(event->position(),Ring::Azimuth,az);
+        if(!std::isfinite(blue) && !std::isfinite(violet)) return;
+        activeRing_ = (!std::isfinite(violet) || (std::isfinite(blue) &&
+            std::abs(blue-el)<std::abs(violet-az))) ? Ring::Elevation : Ring::Azimuth;
+        if(activeRing_==Ring::Elevation && !std::isfinite(blue)) activeRing_=Ring::Azimuth;
+        if(activeRing_==Ring::Azimuth && !std::isfinite(violet)) activeRing_=Ring::Elevation;
+        dragStartAngle_=activeRing_==Ring::Elevation ? el : az;
+        dragLastParameter_=activeRing_==Ring::Elevation ? blue : violet;
+        begin_slider_edit(source_->source_name);
+        grabMouse();
+        event->accept();
+    }
+    void mouseMoveEvent(QMouseEvent *event) override {
+        if(!source_ || !source_->source) return;
+        if(activeRing_==Ring::None) {
+            obs_data_t *settings=obs_source_get_settings(source_->source);
+            double az=0.0;
+            if(settings){ensure_light_angles(settings);az=obs_data_get_double(settings,"light_azimuth");obs_data_release(settings);}
+            const double b=nearestRingParameter(event->position(),Ring::Elevation,az);
+            const double v=nearestRingParameter(event->position(),Ring::Azimuth,az);
+            hoverRing_=std::isfinite(b)?Ring::Elevation:(std::isfinite(v)?Ring::Azimuth:Ring::None);
+            setCursor(hoverRing_==Ring::None?Qt::ArrowCursor:Qt::OpenHandCursor);
+            update();
+            return;
+        }
+        obs_data_t *settings=obs_source_get_settings(source_->source);
+        if(!settings) return;
+        ensure_light_angles(settings);
+        const double az=obs_data_get_double(settings,"light_azimuth");
+        const double parameter=nearestRingParameter(event->position(),activeRing_,az);
+        if(std::isfinite(parameter)) {
+            double delta=parameter-dragLastParameter_;
+            if(delta>180.0)delta-=360.0; else if(delta<-180.0)delta+=360.0;
+            dragStartAngle_+=delta;
+            dragLastParameter_=parameter;
+            const char *key=activeRing_==Ring::Elevation?"light_elevation":"light_azimuth";
+            const double value=activeRing_==Ring::Elevation?std::clamp(dragStartAngle_,-90.0,90.0):std::remainder(dragStartAngle_,360.0);
+            obs_data_set_double(settings,key,value);
+            obs_data_set_int(settings,"light_direction_angles_version",2);
+            obs_source_update(source_->source,settings);
+            refreshLightSliders();
+        }
+        obs_data_release(settings);
+        event->accept();
+    }
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if(event->button()!=Qt::LeftButton || activeRing_==Ring::None)return;
+        const std::string name=source_?source_->source_name:std::string();
+        activeRing_=Ring::None;
+        releaseMouse();
+        finish_slider_edit(name);
+        update();
+        event->accept();
+    }
+    void refreshLightSliders() {
+        if(!source_ || !source_->source)return;
+        obs_data_t *settings=obs_source_get_settings(source_->source);
+        if(!settings)return;
+        const double az=obs_data_get_double(settings,"light_azimuth");
+        const double el=obs_data_get_double(settings,"light_elevation");
+        obs_data_release(settings);
+        QWidget *dialog=preview_?preview_->window():nullptr;
+        if(!dialog)return;
+        for(QWidget *view:dialog->findChildren<QWidget *>()) {
+            if(std::strcmp(view->metaObject()->className(),"OBSPropertiesView")!=0)continue;
+            for(QDoubleSpinBox *spin:view->findChildren<QDoubleSpinBox *>()) {
+                const QString name=spin->objectName();
+                const QString label=spin->property("settingName").toString();
+                if(name.contains("light_azimuth")||label=="light_azimuth")spin->setValue(az);
+                if(name.contains("light_elevation")||label=="light_elevation")spin->setValue(el);
+            }
+        }
     }
 
 private:
+    Ring hoverRing_=Ring::None;
+    Ring activeRing_=Ring::None;
+    double dragStartAngle_=0.0;
+    double dragLastParameter_=0.0;
     ModelSource *source_=nullptr;
     QPointer<QWidget> preview_;
 };
