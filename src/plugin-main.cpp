@@ -1152,6 +1152,26 @@ private:
     QPointF last_image_position_;
 };
 
+class PropertiesVisibilityTracker final : public QObject {
+public:
+    explicit PropertiesVisibilityTracker(
+        std::shared_ptr<std::atomic<bool>> state, QObject *parent = nullptr)
+        : QObject(parent), state_(std::move(state)) {}
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Show)
+            state_->store(true);
+        else if (event->type() == QEvent::Hide || event->type() == QEvent::Close)
+            state_->store(false);
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::shared_ptr<std::atomic<bool>> state_;
+};
+
 void install_light_direction_overlay(ModelSource *source)
 {
     if (!source || !QApplication::instance()) return;
@@ -1168,10 +1188,16 @@ void install_light_direction_overlay(ModelSource *source)
         }
         if (!dialog) return;
         const auto propertiesOpen = source->properties_open;
-        propertiesOpen->store(true);
-        QObject::connect(dialog, &QObject::destroyed, [propertiesOpen]() {
-            propertiesOpen->store(false);
-        });
+        auto *visibilityTracker = dialog->findChild<PropertiesVisibilityTracker *>(
+            QStringLiteral("3dModelPropertiesVisibilityTracker"),
+            Qt::FindDirectChildrenOnly);
+        if (!visibilityTracker) {
+            visibilityTracker = new PropertiesVisibilityTracker(propertiesOpen, dialog);
+            visibilityTracker->setObjectName(
+                QStringLiteral("3dModelPropertiesVisibilityTracker"));
+            dialog->installEventFilter(visibilityTracker);
+        }
+        propertiesOpen->store(dialog->isVisible());
         const auto children = dialog->findChildren<QWidget *>();
         for (QWidget *display : children) {
             if (std::strcmp(display->metaObject()->className(), "OBSQTDisplay") != 0)
