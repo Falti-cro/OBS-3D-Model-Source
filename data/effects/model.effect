@@ -21,12 +21,6 @@ uniform float light_x;
 uniform float light_y;
 uniform float light_z;
 uniform float light_intensity;
-uniform float point_light_view_x;
-uniform float point_light_view_y;
-uniform float point_light_view_z;
-uniform float point_light_intensity;
-uniform float point_light_attenuation;
-uniform float4 point_light_color;
 uniform float ambient_intensity;
 uniform float specular_intensity;
 uniform texture2d environment_tex;
@@ -285,26 +279,6 @@ float4 PSModel(ModelOutput v) : TARGET {
     float3 diffuseWeight = (1.0 - F) * diffuseRetention;
     float3 direct = (diffuseWeight * base_color.rgb / 3.14159265 + specular) *
                     NdotL * max(light_intensity, 0.0);
-
-    // Independent omnidirectional point light. Position is already transformed
-    // into the same camera-space coordinate system as the interpolated surface.
-    float3 pointDelta = float3(point_light_view_x, point_light_view_y, point_light_view_z) - v.view_pos;
-    float pointDistance = length(pointDelta);
-    float3 pointL = pointDistance > 0.0001 ? pointDelta / pointDistance : float3(0.0, 1.0, 0.0);
-    float3 pointH = normalize(V + pointL);
-    float pointNdotL = saturate(dot(N, pointL));
-    float pointNdotH = saturate(dot(N, pointH));
-    float pointHdotV = saturate(dot(pointH, V));
-    float3 pointF = FresnelSchlick(pointHdotV, F0);
-    float pointD = DistributionGGX(pointNdotH, a);
-    float pointG = GeometrySchlickGGX(NdotV, k) * GeometrySchlickGGX(max(pointNdotL, 0.001), k);
-    float3 pointSpecular = (pointD * pointG * pointF) /
-        max(4.0 * NdotV * max(pointNdotL, 0.001), 0.001);
-    pointSpecular *= specularEnabled ? max(specular_intensity, 0.0) * legacySpecularTint : 0.0;
-    float pointFalloff = 1.0 / (1.0 + max(point_light_attenuation, 0.0) * 0.001 * pointDistance * pointDistance);
-    float3 pointDirect = (diffuseWeight * base_color.rgb / 3.14159265 + pointSpecular) *
-        pointNdotL * max(point_light_intensity, 0.0) * pointFalloff * point_light_color.rgb;
-    direct += pointDirect;
 
     float3 ambientFallback = base_color.rgb * (max(ambient_intensity, 0.0) * diffuseRetention) +
                              F0 * 0.025 * max(ambient_intensity, 0.0);
