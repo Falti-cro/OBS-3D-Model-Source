@@ -37,6 +37,7 @@
 #include <unordered_set>
 #include <set>
 #include <map>
+#include <limits>
 
 #include "obj-loader.hpp"
 
