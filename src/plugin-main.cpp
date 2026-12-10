@@ -907,11 +907,75 @@ private:
         obs_data_release(settings);
     }
 
+    void refreshCameraSliders()
+    {
+        if (!source_ || !source_->source || !obsQtDisplay_)
+            return;
+
+        QWidget *dialog = obsQtDisplay_->window();
+        if (!dialog)
+            return;
+
+        obs_data_t *settings = obs_source_get_settings(source_->source);
+        if (!settings)
+            return;
+
+        const auto views = dialog->findChildren<QWidget *>();
+        for (QWidget *view : views) {
+            if (std::strcmp(view->metaObject()->className(), "OBSPropertiesView") != 0)
+                continue;
+
+            const auto forms = view->findChildren<QFormLayout *>();
+            for (QFormLayout *form : forms) {
+                for (int row = 0; row < form->rowCount(); ++row) {
+                    QLayoutItem *labelItem = form->itemAt(row, QFormLayout::LabelRole);
+                    auto *label = labelItem ? qobject_cast<QLabel *>(labelItem->widget()) : nullptr;
+                    if (!label)
+                        continue;
+
+                    const char *setting = nullptr;
+                    if (label->text() == QStringLiteral("Orbit Pitch (°)"))
+                        setting = "camera_orbit_x";
+                    else if (label->text() == QStringLiteral("Orbit Yaw (°)"))
+                        setting = "camera_orbit_y";
+                    else if (label->text() == QStringLiteral("Pan X"))
+                        setting = "camera_pan_x";
+                    else if (label->text() == QStringLiteral("Pan Y"))
+                        setting = "camera_pan_y";
+                    if (!setting)
+                        continue;
+
+                    QLayoutItem *fieldItem = form->itemAt(row, QFormLayout::FieldRole);
+                    if (!fieldItem)
+                        continue;
+
+                    const double value = obs_data_get_double(settings, setting);
+                    if (QLayout *fieldLayout = fieldItem->layout()) {
+                        for (int i = 0; i < fieldLayout->count(); ++i) {
+                            QWidget *fieldWidget = fieldLayout->itemAt(i)->widget();
+                            if (auto *spin = qobject_cast<QDoubleSpinBox *>(fieldWidget)) {
+                                // The spin box is connected to OBS' DoubleSlider,
+                                // so setting it updates both visible controls.
+                                spin->setValue(value);
+                                break;
+                            }
+                        }
+                    } else if (auto *spin = qobject_cast<QDoubleSpinBox *>(fieldItem->widget())) {
+                        spin->setValue(value);
+                    }
+                }
+            }
+        }
+
+        obs_data_release(settings);
+    }
+
     void finishInteraction()
     {
         if (active_button_ == Qt::NoButton)
             return;
         const std::string sourceName = source_ ? source_->source_name : std::string();
+        refreshCameraSliders();
         active_button_ = Qt::NoButton;
         if (obsQtDisplay_ && QWidget::mouseGrabber() == obsQtDisplay_)
             obsQtDisplay_->releaseMouse();
