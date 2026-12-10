@@ -753,6 +753,8 @@ protected:
             drag_start_position_ = localPosition;
             last_widget_position_ = localPosition;
             last_image_position_ = mapToImageCoordinates(localPosition);
+            processed_widget_delta_ = QPointF();
+            drag_start_yaw_ = source_->camera_orbit_y;
 
             const int displayWidth = std::max(1, obsQtDisplay_->width());
             const int displayHeight = std::max(1, obsQtDisplay_->height());
@@ -813,12 +815,23 @@ protected:
                     static_cast<double>(source_->camera_orbit_x) +
                         widgetDelta.y() * pitchDegreesPerDisplayPixel,
                     -maxPitch, maxPitch);
-                const double yaw = std::remainder(
-                    static_cast<double>(source_->camera_orbit_y) -
-                        widgetDelta.x() * yawDegreesPerDisplayPixel,
-                    360.0);
+                const double yawBefore = source_->camera_orbit_y;
+                const double yawDelta = -widgetDelta.x() * yawDegreesPerDisplayPixel;
+                const double yaw = std::remainder(yawBefore + yawDelta, 360.0);
+
+                processed_widget_delta_ += widgetDelta;
+                blog(LOG_INFO,
+                     "[3D Model Source] Mouse MOVE: step=(%.1f, %.1f) "
+                     "processed=(%.1f, %.1f) yawDelta=%.3f yawBefore=%.3f yawTarget=%.3f",
+                     widgetDelta.x(), widgetDelta.y(),
+                     processed_widget_delta_.x(), processed_widget_delta_.y(),
+                     yawDelta, yawBefore, yaw);
+
                 applyValues({{"camera_orbit_x", pitch},
                              {"camera_orbit_y", yaw}});
+                blog(LOG_INFO,
+                     "[3D Model Source] Mouse MOVE applied: yawAfter=%.3f",
+                     static_cast<double>(source_->camera_orbit_y));
             } else if (active_button_ == Qt::RightButton ||
                        active_button_ == Qt::MiddleButton) {
                 // Pan values are expressed directly in model-image pixels.
@@ -838,12 +851,20 @@ protected:
             if (mouse->button() == active_button_) {
                 const QPointF endPosition = mouse->position();
                 const QPointF totalDelta = endPosition - drag_start_position_;
+                const double expectedYawDelta =
+                    -processed_widget_delta_.x() *
+                    (180.0 / (0.45 * std::max(1, obsQtDisplay_->width())));
                 blog(LOG_INFO,
                      "[3D Model Source] Mouse UP: button=%d end=(%.1f, %.1f) "
-                     "delta=(%.1f, %.1f) pixels",
+                     "totalDelta=(%.1f, %.1f) processedDelta=(%.1f, %.1f) "
+                     "startYaw=%.3f finalYaw=%.3f expectedFromMoves=%.3f",
                      static_cast<int>(mouse->button()),
                      endPosition.x(), endPosition.y(),
-                     totalDelta.x(), totalDelta.y());
+                     totalDelta.x(), totalDelta.y(),
+                     processed_widget_delta_.x(), processed_widget_delta_.y(),
+                     drag_start_yaw_,
+                     static_cast<double>(source_->camera_orbit_y),
+                     expectedYawDelta);
                 finishInteraction();
                 return true;
             }
@@ -931,6 +952,8 @@ private:
     QPointer<QWidget> obsQtDisplay_;
     Qt::MouseButton active_button_ = Qt::NoButton;
     QPointF drag_start_position_;
+    QPointF processed_widget_delta_;
+    double drag_start_yaw_ = 0.0;
     QPointF last_widget_position_;
     QPointF last_image_position_;
 };
