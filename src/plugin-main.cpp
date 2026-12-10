@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QDateTime>
+#include <QCursor>
 #include <QImageReader>
 #include <QImage>
 #include <QMouseEvent>
@@ -401,6 +402,9 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
+        // Derive frame hover from the actual global cursor position. Enter/leave
+        // delivery can be unreliable for this translucent overlay above OBS preview.
+        mouseInside_ = rect().contains(mapFromGlobal(QCursor::pos()));
         if(!source_) return;
         std::vector<Triangle> tris;
         auto tri=[&](V3 a,V3 b,V3 c,QColor color) {
