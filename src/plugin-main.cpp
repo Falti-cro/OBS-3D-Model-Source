@@ -382,7 +382,7 @@ public:
         setAttribute(Qt::WA_NoSystemBackground);
         setAutoFillBackground(false);
         setStyleSheet(QStringLiteral("background: transparent;"));
-        setFixedSize(172,172);
+        setFixedSize(224,224);
         auto *timer=new QTimer(this);
         connect(timer,&QTimer::timeout,this,[this]() {
             if(preview_ && preview_->isVisible()) {
@@ -445,103 +445,106 @@ protected:
         };
 
         const V3 origin{0,0,0};
-        const V3 Y{0,1,0};
 
-        // Spherical light-direction gizmo:
-        // blue upper hemisphere, blue vertical meridian ring, gold equator,
-        // and a gold live arrow pointing toward the current light direction.
+        // The Sun stays fixed. Both rectangular rings share one radius and
+        // rotate together with the live light-direction arrow.
         V3 ray=norm({source_->light_direction[0],-source_->light_direction[1],
                      source_->light_direction[2]});
-        if(std::sqrt(dot(ray,ray))<0.5) ray=norm({0.4,-0.7,-0.4});
-        V3 horizontal=norm({ray.x,0.0,ray.z});
-        if(std::sqrt(dot(horizontal,horizontal))<0.5) horizontal={0.0,0.0,1.0};
+        V3 reference=std::abs(ray.y)<0.88 ? V3{0,1,0}:V3{1,0,0};
+        V3 ringU=norm(cross(ray,reference));
+        V3 ringV=norm(cross(ray,ringU));
 
-        const double domeRadius=1.12;
-        const double equatorRadius=0.98;
-        const double meridianRadius=0.76;
-        const QColor blueGlow(0,125,255,42);
-        const QColor blueLine(20,155,255,225);
-        const QColor blueHighlight(105,220,255,245);
-        const QColor goldGlow(255,145,0,55);
-        const QColor goldLine(255,170,0,245);
-        const QColor goldHighlight(255,220,55,255);
+        const double ringRadius=0.86;
+        const double ringHalfWidth=0.052;
+        const QColor blueFace(15,105,205,255);
+        const QColor blueEdge(75,190,255,255);
+        const QColor goldFace(205,112,0,255);
+        const QColor goldEdge(255,205,45,255);
 
-        auto glowingLine=[&](V3 a,V3 b,QColor glow,QColor core,
-                             double coreRadius=0.010) {
-            cylinder(a,b,coreRadius*2.7,glow,10);
-            cylinder(a,b,coreRadius,core,12);
+        // Four flat faces swept around a circular path: a rectangular band,
+        // not a round tube.
+        auto rectangularRing=[&](V3 axisA,V3 axisB,QColor face,QColor edge) {
+            const V3 normal=norm(cross(axisA,axisB));
+            constexpr int segments=96;
+            for(int i=0;i<segments;++i) {
+                const double a0=6.28318530718*i/segments;
+                const double a1=6.28318530718*(i+1)/segments;
+                const V3 radial0=axisA*std::cos(a0)+axisB*std::sin(a0);
+                const V3 radial1=axisA*std::cos(a1)+axisB*std::sin(a1);
+                const V3 center0=radial0*ringRadius;
+                const V3 center1=radial1*ringRadius;
+                const V3 r0=radial0*ringHalfWidth;
+                const V3 r1=radial1*ringHalfWidth;
+                const V3 n=normal*ringHalfWidth;
+                const V3 a=center0-r0-n, b=center0+r0-n;
+                const V3 c=center0+r0+n, d=center0-r0+n;
+                const V3 e=center1-r1-n, f=center1+r1-n;
+                const V3 g=center1+r1+n, h=center1-r1+n;
+                tri(a,b,f,face); tri(a,f,e,face);
+                tri(d,h,g,face); tri(d,g,c,face);
+                tri(a,e,h,edge); tri(a,h,d,edge);
+                tri(b,c,g,edge); tri(b,g,f,edge);
+            }
         };
 
-        // Wireframe latitude lines on the upper hemisphere.
-        for(int latitude=1;latitude<=5;++latitude) {
-            const double elevation=(1.57079632679*latitude)/6.0;
-            const double ringRadius=domeRadius*std::cos(elevation);
-            const double y=domeRadius*std::sin(elevation);
-            for(int segment=0;segment<96;++segment) {
-                const double a0=6.28318530718*segment/96.0;
-                const double a1=6.28318530718*(segment+1)/96.0;
-                V3 p0{ringRadius*std::sin(a0),y,ringRadius*std::cos(a0)};
-                V3 p1{ringRadius*std::sin(a1),y,ringRadius*std::cos(a1)};
-                glowingLine(p0,p1,blueGlow,blueLine,0.0065);
+        // Orthogonal circular rings, identical radii, both planes containing
+        // the light-direction axis so the pair follows the arrow.
+        rectangularRing(ray,ringU,blueFace,blueEdge);
+        rectangularRing(ray,ringV,goldFace,goldEdge);
+
+        // Layered corona and flame-like prominences around a textured Sun.
+        sphere(origin,0.31,QColor(255,105,0,28));
+        sphere(origin,0.265,QColor(255,145,0,48));
+        for(int i=0;i<40;++i) {
+            const double y=-1.0+2.0*(i+0.5)/40.0;
+            const double radial=std::sqrt(std::max(0.0,1.0-y*y));
+            const double angle=2.399963229728653*i;
+            V3 direction{radial*std::cos(angle),y,radial*std::sin(angle)};
+            const double length=0.055+0.065*(0.5+0.5*std::sin(i*2.17));
+            cone(direction*0.205,direction*(0.205+length),
+                 0.018+(i%3)*0.004,
+                 (i%2)==0 ? QColor(255,115,0,235) : QColor(255,205,35,245),8);
+        }
+
+        constexpr int sunRings=20,sunSegments=40;
+        for(int r=0;r<sunRings;++r) {
+            const double p0=-1.57079632679+3.14159265359*r/sunRings;
+            const double p1=-1.57079632679+3.14159265359*(r+1)/sunRings;
+            for(int i=0;i<sunSegments;++i) {
+                const double t0=6.28318530718*i/sunSegments;
+                const double t1=6.28318530718*(i+1)/sunSegments;
+                auto point=[&](double p,double t) {
+                    return V3{std::cos(p)*std::cos(t),std::sin(p),
+                              std::cos(p)*std::sin(t)}*0.205;
+                };
+                const V3 a=point(p0,t0),b=point(p0,t1);
+                const V3 c=point(p1,t1),d=point(p1,t0);
+                const double turbulence=0.5+0.5*
+                    std::sin(8.0*t0+3.0*std::sin(5.0*p0))*
+                    std::cos(13.0*p0-4.0*t0);
+                const QColor solar(255,105+int(125*turbulence),
+                                   2+int(24*turbulence),255);
+                tri(a,b,c,solar); tri(a,c,d,solar);
             }
         }
 
-        // Meridians running from the crown down to the equator.
-        for(int meridian=0;meridian<12;++meridian) {
-            const double azimuth=6.28318530718*meridian/12.0;
-            V3 previous{0.0,domeRadius,0.0};
-            for(int segment=1;segment<=28;++segment) {
-                const double elevation=1.57079632679-
-                    (1.57079632679*segment/28.0);
-                V3 next{std::sin(azimuth)*std::cos(elevation)*domeRadius,
-                        std::sin(elevation)*domeRadius,
-                        std::cos(azimuth)*std::cos(elevation)*domeRadius};
-                glowingLine(previous,next,blueGlow,blueLine,0.0065);
-                previous=next;
-            }
-        }
-
-        // Gold horizontal equator ring.
-        for(int segment=0;segment<96;++segment) {
-            const double a0=6.28318530718*segment/96.0;
-            const double a1=6.28318530718*(segment+1)/96.0;
-            V3 p0{std::sin(a0)*equatorRadius,0.0,
-                  std::cos(a0)*equatorRadius};
-            V3 p1{std::sin(a1)*equatorRadius,0.0,
-                  std::cos(a1)*equatorRadius};
-            glowingLine(p0,p1,goldGlow,goldLine,0.021);
-        }
-
-        // Blue vertical ring in the current light's meridian plane.
-        for(int segment=0;segment<96;++segment) {
-            const double a0=6.28318530718*segment/96.0;
-            const double a1=6.28318530718*(segment+1)/96.0;
-            V3 p0=horizontal*(std::cos(a0)*meridianRadius)+
-                  Y*(std::sin(a0)*meridianRadius);
-            V3 p1=horizontal*(std::cos(a1)*meridianRadius)+
-                  Y*(std::sin(a1)*meridianRadius);
-            glowingLine(p0,p1,blueGlow,blueHighlight,0.018);
-        }
-
-        // Live gold direction arrow and luminous center.
-        const V3 arrowStart=ray*0.10;
-        const V3 arrowTip=ray*1.42;
-        const V3 arrowBase=ray*1.12;
-        cylinder(arrowStart,arrowBase,0.052,goldGlow,16);
-        cylinder(arrowStart,arrowBase,0.025,goldHighlight,16);
-        cone(arrowBase,arrowTip,0.135,goldLine,24);
-        sphere(origin,0.145,QColor(255,178,0,255));
-        sphere(origin,0.105,QColor(255,220,55,255));
+        // Gold arrow follows the actual directional-light vector.
+        const V3 arrowStart=ray*0.17;
+        const V3 arrowBase=ray*1.13;
+        const V3 arrowTip=ray*1.58;
+        cylinder(arrowStart,arrowBase,0.035,QColor(255,150,0,255),12);
+        cylinder(arrowStart,arrowBase,0.019,QColor(255,220,55,255),12);
+        cone(arrowBase,arrowTip,0.105,QColor(255,190,0,255),16);
 
         // Fixed isometric camera looking at the origin.
         const V3 camera=norm({3.4,2.7,4.2});
         const V3 right=norm(cross({0,1,0},camera));
         const V3 up=norm(cross(camera,right));
-        const double focal=205.0;
+        const double focal=126.0;
         auto project=[&](V3 p,double &depth) {
             V3 view=p-camera*dot(p,camera);
             depth=dot(p,camera);
-            const double denom=2.8-depth;
+            const double denom=3.0-depth;
             return QPointF(width()*0.5+focal*dot(p,right)/denom,
                            height()*0.54-focal*dot(p,up)/denom);
         };
@@ -573,17 +576,7 @@ protected:
             painter.drawPolygon(polygon);
         }
 
-        // Minimal compass labels: N marks the azimuth reference direction.
-        QFont font=painter.font();
-        font.setBold(true);
-        font.setPixelSize(12);
-        painter.setFont(font);
-        double northDepth=0.0;
-        const QPointF north=project({0.0,0.0,1.16},northDepth);
-        painter.setPen(QColor(0,0,0,210));
-        painter.drawText(north+QPointF(1.0,1.0),QStringLiteral("N"));
-        painter.setPen(QColor(235,240,245,245));
-        painter.drawText(north,QStringLiteral("N"));
+
     }
 
 private:
