@@ -509,9 +509,10 @@ protected:
         rectangularRing(horizontal,vertical,blueFace,blueEdge);
         rectangularRing(worldZ,worldX,goldFace,goldEdge);
 
-        // Layered corona and flame-like prominences around a textured Sun.
-        sphere(origin,0.37,QColor(255,125,0,72));
-        sphere(origin,0.32,QColor(255,165,0,105));
+        // Incandescent Sun: layered amber corona, bright molten-gold inner glow.
+        sphere(origin,0.43,QColor(255,105,0,34));
+        sphere(origin,0.37,QColor(255,135,0,105));
+        sphere(origin,0.32,QColor(255,190,20,180));
         for(int i=0;i<40;++i) {
             const double y=-1.0+2.0*(i+0.5)/40.0;
             const double radial=std::sqrt(std::max(0.0,1.0-y*y));
@@ -520,7 +521,7 @@ protected:
             const double length=0.055+0.065*(0.5+0.5*std::sin(i*2.17));
             cone(direction*0.205,direction*(0.205+length),
                  0.018+(i%3)*0.004,
-                 (i%2)==0 ? QColor(255,135,0,255) : QColor(255,225,65,255),8);
+                 (i%2)==0 ? QColor(255,145,0,255) : QColor(255,238,105,255),8);
         }
 
         constexpr int sunRings=20,sunSegments=40;
@@ -539,19 +540,21 @@ protected:
                 const double turbulence=0.5+0.5*
                     std::sin(8.0*t0+3.0*std::sin(5.0*p0))*
                     std::cos(13.0*p0-4.0*t0);
-                const QColor solar(255,105+int(125*turbulence),
-                                   2+int(24*turbulence),255);
+                const QColor solar(255,150+int(95*turbulence),
+                                   8+int(42*turbulence),255);
                 tri(a,b,c,solar); tri(a,c,d,solar);
             }
         }
 
-        // Gold arrow follows the actual directional-light vector.
+        // One continuous polished molten-gold arrow: matching shaft and
+        // spearhead, with a bright narrow specular highlight on both.
         const V3 arrowStart=ray*0.17;
         const V3 arrowBase=ray*1.13;
         const V3 arrowTip=ray*1.58;
-        cylinder(arrowStart,arrowBase,0.048,QColor(255,165,0,255),12);
-        cylinder(arrowStart,arrowBase,0.027,QColor(255,245,125,255),12);
-        cone(arrowBase,arrowTip,0.125,QColor(255,215,35,255),16);
+        cylinder(arrowStart,arrowBase,0.050,QColor(255,174,0,255),16);
+        cylinder(arrowStart,arrowBase,0.026,QColor(255,240,160,255),16);
+        cone(arrowBase,arrowTip,0.132,QColor(255,174,0,255),20);
+        cone(arrowBase,arrowTip,0.070,QColor(255,226,95,255),20);
 
         // Fixed isometric camera looking at the origin.
         const V3 camera=norm({3.4,2.7,4.2});
