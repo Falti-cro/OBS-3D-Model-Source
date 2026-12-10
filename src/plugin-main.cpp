@@ -622,7 +622,7 @@ protected:
         const double x=width()*0.5+focal*dot(p,right)/denom;
         const double y=height()*0.54-focal*dot(p,up)/denom;
         return QPointF(width()*0.5+(x-width()*0.5)*1.30,
-                       height()*0.5+(y-height()*0.5)*1.30);
+                       height()*0.5+(y-height()*0.5)*1.95);
     }
     double nearestRingParameter(const QPointF &pos, Ring ring, double azimuth,
                                  double *distanceSquared = nullptr) const {
