@@ -639,28 +639,44 @@ protected:
         return best<=24.0*24.0 ? parameter : std::numeric_limits<double>::quiet_NaN();
     }
     void mousePressEvent(QMouseEvent *event) override {
-        if(event->button()!=Qt::LeftButton || !source_ || !source_->source) return;
+        // The entire overlay rectangle is an input shield over OBSQTDisplay.
+        // Grab even when the pointer misses both rings so no gesture can fall
+        // through to the underlying model-orbit/pan interaction.
+        if (event->button() != Qt::LeftButton || !source_ || !source_->source) {
+            grabMouse();
+            areaMouseGrabbed_ = true;
+            event->accept();
+            return;
+        }
         obs_data_t *settings=obs_source_get_settings(source_->source);
-        if(!settings) return;
+        if(!settings) {
+            grabMouse();
+            areaMouseGrabbed_ = true;
+            event->accept();
+            return;
+        }
         ensure_light_angles(settings);
         const double az=obs_data_get_double(settings,"light_azimuth");
         const double el=obs_data_get_double(settings,"light_elevation");
         obs_data_release(settings);
         const double blue=nearestRingParameter(event->position(),Ring::Elevation,az);
         const double violet=nearestRingParameter(event->position(),Ring::Azimuth,az);
-        if(!std::isfinite(blue) && !std::isfinite(violet)) return;
-        activeRing_ = (!std::isfinite(violet) || (std::isfinite(blue) &&
-            std::abs(blue-el)<std::abs(violet-az))) ? Ring::Elevation : Ring::Azimuth;
-        if(activeRing_==Ring::Elevation && !std::isfinite(blue)) activeRing_=Ring::Azimuth;
-        if(activeRing_==Ring::Azimuth && !std::isfinite(violet)) activeRing_=Ring::Elevation;
-        dragStartAngle_=activeRing_==Ring::Elevation ? el : az;
-        dragLastParameter_=activeRing_==Ring::Elevation ? blue : violet;
-        begin_slider_edit(source_->source_name);
+        activeRing_=Ring::None;
+        if(std::isfinite(blue) || std::isfinite(violet)) {
+            activeRing_ = (!std::isfinite(violet) || (std::isfinite(blue) &&
+                std::abs(blue-el)<std::abs(violet-az))) ? Ring::Elevation : Ring::Azimuth;
+            if(activeRing_==Ring::Elevation && !std::isfinite(blue)) activeRing_=Ring::Azimuth;
+            if(activeRing_==Ring::Azimuth && !std::isfinite(violet)) activeRing_=Ring::Elevation;
+            dragStartAngle_=activeRing_==Ring::Elevation ? el : az;
+            dragLastParameter_=activeRing_==Ring::Elevation ? blue : violet;
+            begin_slider_edit(source_->source_name);
+        }
         grabMouse();
+        areaMouseGrabbed_ = true;
         event->accept();
     }
     void mouseMoveEvent(QMouseEvent *event) override {
-        if(!source_ || !source_->source) return;
+        if(!source_ || !source_->source) { event->accept(); return; }
         if(activeRing_==Ring::None) {
             obs_data_t *settings=obs_source_get_settings(source_->source);
             double az=0.0;
@@ -670,6 +686,7 @@ protected:
             hoverRing_=std::isfinite(b)?Ring::Elevation:(std::isfinite(v)?Ring::Azimuth:Ring::None);
             setCursor(hoverRing_==Ring::None?Qt::ArrowCursor:Qt::OpenHandCursor);
             update();
+            event->accept();
             return;
         }
         obs_data_t *settings=obs_source_get_settings(source_->source);
@@ -680,6 +697,9 @@ protected:
         if(std::isfinite(parameter)) {
             double delta=parameter-dragLastParameter_;
             if(delta>180.0)delta-=360.0; else if(delta<-180.0)delta+=360.0;
+            // Elevation ring intentionally rotates opposite to its geometric
+            // cursor travel, as requested; azimuth keeps the current direction.
+            if(activeRing_==Ring::Elevation) delta=-delta;
             dragStartAngle_+=delta;
             dragLastParameter_=parameter;
             const char *key=activeRing_==Ring::Elevation?"light_elevation":"light_azimuth";
@@ -693,12 +713,16 @@ protected:
         event->accept();
     }
     void mouseReleaseEvent(QMouseEvent *event) override {
-        if(event->button()!=Qt::LeftButton || activeRing_==Ring::None)return;
-        const std::string name=source_?source_->source_name:std::string();
-        activeRing_=Ring::None;
-        releaseMouse();
-        finish_slider_edit(name);
-        update();
+        if (event->button() == Qt::LeftButton && activeRing_ != Ring::None) {
+            const std::string name=source_?source_->source_name:std::string();
+            activeRing_=Ring::None;
+            finish_slider_edit(name);
+            update();
+        }
+        if (areaMouseGrabbed_) {
+            areaMouseGrabbed_=false;
+            releaseMouse();
+        }
         event->accept();
     }
     void refreshLightSliders() {
@@ -712,11 +736,43 @@ protected:
         if(!dialog)return;
         for(QWidget *view:dialog->findChildren<QWidget *>()) {
             if(std::strcmp(view->metaObject()->className(),"OBSPropertiesView")!=0)continue;
-            for(QDoubleSpinBox *spin:view->findChildren<QDoubleSpinBox *>()) {
-                const QString name=spin->objectName();
-                const QString label=spin->property("settingName").toString();
-                if(name.contains("light_azimuth")||label=="light_azimuth")spin->setValue(az);
-                if(name.contains("light_elevation")||label=="light_elevation")spin->setValue(el);
+            const auto forms=view->findChildren<QFormLayout *>();
+            for(QFormLayout *form:forms) {
+                for(int row=0;row<form->rowCount();++row) {
+                    QLayoutItem *labelItem=form->itemAt(row,QFormLayout::LabelRole);
+                    auto *label=labelItem?qobject_cast<QLabel *>(labelItem->widget()):nullptr;
+                    if(!label)continue;
+                    double value=0.0;
+                    if(label->text()==QStringLiteral("Azimuth (°)")) value=az;
+                    else if(label->text()==QStringLiteral("Elevation (°)")) value=el;
+                    else continue;
+                    QLayoutItem *fieldItem=form->itemAt(row,QFormLayout::FieldRole);
+                    if(!fieldItem)continue;
+                    QDoubleSpinBox *spin=nullptr;
+                    QWidget *doubleSlider=nullptr;
+                    if(QLayout *fieldLayout=fieldItem->layout()) {
+                        for(int i=0;i<fieldLayout->count();++i) {
+                            QWidget *fieldWidget=fieldLayout->itemAt(i)->widget();
+                            if(auto *spinWidget=qobject_cast<QDoubleSpinBox *>(fieldWidget))
+                                spin=spinWidget;
+                            else if(fieldWidget && std::strcmp(fieldWidget->metaObject()->className(),"DoubleSlider")==0)
+                                doubleSlider=fieldWidget;
+                        }
+                    } else {
+                        spin=qobject_cast<QDoubleSpinBox *>(fieldItem->widget());
+                    }
+                    if(spin) {
+                        const bool blocked=spin->blockSignals(true);
+                        spin->setValue(value);
+                        spin->blockSignals(blocked);
+                    }
+                    if(doubleSlider) {
+                        const bool blocked=doubleSlider->blockSignals(true);
+                        QMetaObject::invokeMethod(doubleSlider,"setDoubleVal",
+                                                  Qt::DirectConnection,Q_ARG(double,value));
+                        doubleSlider->blockSignals(blocked);
+                    }
+                }
             }
         }
     }
@@ -726,6 +782,7 @@ private:
     Ring activeRing_=Ring::None;
     double dragStartAngle_=0.0;
     double dragLastParameter_=0.0;
+    bool areaMouseGrabbed_=false;
     ModelSource *source_=nullptr;
     QPointer<QWidget> preview_;
 };
