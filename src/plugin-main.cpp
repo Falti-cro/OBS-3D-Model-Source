@@ -351,6 +351,9 @@ struct ModelSource {
 // Properties-only software 3D viewport. The gizmo is built from live 3D
 // triangles (axes, sphere, cylinder shafts and cone arrowheads) every paint;
 // it is not a bitmap and never enters source_render().
+void begin_slider_edit(const std::string &source_name);
+void finish_slider_edit(const std::string &source_name);
+
 class LightDirectionOverlay final : public QWidget {
     struct V3 {
         double x, y, z;
@@ -878,8 +881,6 @@ private:
 };
 
 
-void begin_slider_edit(const std::string &source_name);
-void finish_slider_edit(const std::string &source_name);
 
 // Handles camera gestures on the actual OBS preview widget. Using an event
 // filter avoids a separate transparent top-level window competing with the
