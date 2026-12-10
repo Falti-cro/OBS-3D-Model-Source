@@ -16,6 +16,7 @@
 #include <QPointer>
 #include <QMessageBox>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QImageReader>
 #include <QImage>
 #include <QMouseEvent>
@@ -569,7 +570,7 @@ protected:
 
         QPainter painter(this);
         painter.translate(width()*0.5,height()*0.5);
-        painter.scale(1.30,1.30);
+        painter.scale(1.95,1.95);
         painter.translate(-width()*0.5,-height()*0.5);
         // Explicitly erase the previous frame to transparent. Without this,
         // translucent child widgets can accumulate old arrow positions.
@@ -593,14 +594,19 @@ protected:
             painter.setBrush(color);
             painter.drawPolygon(polygon);
         }
-        if (hoverRing_ != Ring::None || activeRing_ != Ring::None) {
-            const Ring ring = activeRing_ != Ring::None ? activeRing_ : hoverRing_;
-            const QString label = ring == Ring::Elevation ? QStringLiteral("Elevation") : QStringLiteral("Azimuth");
-            const double value = ring == Ring::Elevation ? elevation : azimuth;
+        const Ring outlineRing = activeRing_ != Ring::None ? activeRing_ : hoverRing_;
+        if (mouseInside_) {
+            const QColor outlineColor = outlineRing == Ring::Elevation
+                ? QColor(0,125,255)
+                : outlineRing == Ring::Azimuth ? QColor(255,0,255) : QColor(255,255,255);
             painter.resetTransform();
-            painter.setPen(QPen(ring == Ring::Elevation ? QColor(120,210,255) : QColor(205,150,255), 1.5));
+            painter.setPen(QPen(outlineColor, 4.0));
             painter.setBrush(Qt::NoBrush);
             painter.drawRoundedRect(rect().adjusted(2,2,-2,-2),8,8);
+        }
+        if (outlineRing != Ring::None) {
+            const QString label = outlineRing == Ring::Elevation ? QStringLiteral("Elevation") : QStringLiteral("Azimuth");
+            const double value = outlineRing == Ring::Elevation ? elevation : azimuth;
             setToolTip(QStringLiteral("%1: %2° — drag to adjust").arg(label).arg(value,0,'f',1));
         }
     }
@@ -634,7 +640,7 @@ protected:
             const double d=dx*dx+dy*dy;
             if(d<best){best=d;parameter=t*180.0/kLightPi;}
         }
-        return best<=24.0*24.0 ? parameter : std::numeric_limits<double>::quiet_NaN();
+        return best<=36.0*36.0 ? parameter : std::numeric_limits<double>::quiet_NaN();
     }
     void mousePressEvent(QMouseEvent *event) override {
         // The entire overlay rectangle is an input shield over OBSQTDisplay.
@@ -673,8 +679,21 @@ protected:
         areaMouseGrabbed_ = true;
         event->accept();
     }
+    void enterEvent(QEnterEvent *event) override {
+        mouseInside_ = true;
+        update();
+        QWidget::enterEvent(event);
+    }
+    void leaveEvent(QEvent *event) override {
+        mouseInside_ = false;
+        if (activeRing_ == Ring::None)
+            hoverRing_ = Ring::None;
+        update();
+        QWidget::leaveEvent(event);
+    }
     void mouseMoveEvent(QMouseEvent *event) override {
-        if(!source_ || !source_->source) { event->accept(); return; }
+        mouseInside_ = rect().contains(event->position().toPoint());
+        if(!source_ || !source_->source) { update(); event->accept(); return; }
         if(activeRing_==Ring::None) {
             obs_data_t *settings=obs_source_get_settings(source_->source);
             double az=0.0;
@@ -778,6 +797,7 @@ protected:
 private:
     Ring hoverRing_=Ring::None;
     Ring activeRing_=Ring::None;
+    bool mouseInside_=false;
     double dragStartAngle_=0.0;
     double dragLastParameter_=0.0;
     bool areaMouseGrabbed_=false;
@@ -2344,6 +2364,64 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
     return false;
 }
 
+bool save_snapshot_png_clicked(obs_properties_t *, obs_property_t *, void *priv)
+{
+    auto *data = static_cast<ModelSource *>(priv);
+    if (!data || !data->target)
+        return false;
+
+    QString path = QFileDialog::getSaveFileName(
+        QApplication::activeWindow(),
+        QStringLiteral("Save 3D Model Snapshot"),
+        QStringLiteral("3D-Model-Snapshot.png"),
+        QStringLiteral("PNG Image (*.png)"));
+    if (path.isEmpty())
+        return false;
+    if (QFileInfo(path).suffix().isEmpty())
+        path += QStringLiteral(".png");
+
+    QImage image;
+    obs_enter_graphics();
+    gs_texture_t *texture = gs_texrender_get_texture(data->target);
+    gs_stagesurf_t *surface = texture
+        ? gs_stagesurface_create(data->width, data->height, GS_RGBA) : nullptr;
+    if (surface) {
+        gs_stage_texture(surface, texture);
+        uint8_t *pixels = nullptr;
+        uint32_t linesize = 0;
+        if (gs_stagesurface_map(surface, &pixels, &linesize)) {
+            image = QImage(static_cast<int>(data->width),
+                           static_cast<int>(data->height),
+                           QImage::Format_RGBA8888);
+            const size_t rowBytes = static_cast<size_t>(data->width) * 4;
+            for (uint32_t y = 0; y < data->height; ++y)
+                std::memcpy(image.scanLine(static_cast<int>(y)),
+                            pixels + static_cast<size_t>(y) * linesize,
+                            rowBytes);
+            gs_stagesurface_unmap(surface);
+        }
+        gs_stagesurface_destroy(surface);
+    }
+    obs_leave_graphics();
+
+    if (image.isNull()) {
+        show_message_async(QStringLiteral("3D Model Source"),
+            QStringLiteral("The current model snapshot could not be read from the GPU."),
+            QMessageBox::Warning);
+        return false;
+    }
+    if (!image.save(path, "PNG")) {
+        show_message_async(QStringLiteral("3D Model Source"),
+            QStringLiteral("The PNG file could not be saved to:\n%1").arg(path),
+            QMessageBox::Critical);
+        return false;
+    }
+    show_message_async(QStringLiteral("3D Model Source"),
+        QStringLiteral("Snapshot saved:\n%1").arg(path),
+        QMessageBox::Information);
+    return false;
+}
+
 bool reset_camera_view_clicked(obs_properties_t *, obs_property_t *, void *priv)
 {
     auto *data = static_cast<ModelSource *>(priv);
@@ -3249,6 +3327,8 @@ obs_properties_t *source_properties(void *opaque)
         "this window is open. When it closes, OBS keeps the last image; "
         "3D rendering and autorotation pause until the window is opened again "
         "or a setting changes.", OBS_TEXT_INFO);
+    obs_properties_add_button2(props, "save_snapshot_png", "Save Snapshot as PNG…",
+                               save_snapshot_png_clicked, data);
 
     // Keep both file selectors together in one section so their labels and
     // path controls share the same OBS form alignment.
