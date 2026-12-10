@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QFileInfo>
 #include <QFileDialog>
+#include <QDateTime>
 #include <QImageReader>
 #include <QImage>
 #include <QMouseEvent>
@@ -2343,6 +2344,15 @@ bool reload_model_gpu(ModelSource *data)
     return load_model(data);
 }
 
+bool obj_path_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
+{
+    const char *path = obs_data_get_string(settings, "obj_path");
+    const bool hasSelectedFile = path && *path && QFileInfo::exists(QString::fromUtf8(path));
+    if (obs_property_t *saveButton = obs_properties_get(props, "save_snapshot_png"))
+        obs_property_set_enabled(saveButton, hasSelectedFile);
+    return true;
+}
+
 bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
 {
     auto *data = static_cast<ModelSource *>(priv);
@@ -2375,10 +2385,19 @@ bool save_snapshot_png_clicked(obs_properties_t *, obs_property_t *, void *priv)
     if (!data || !data->target)
         return false;
 
+    QString sourceName = QString::fromStdString(data->source_name);
+    for (const QChar ch : QStringLiteral("<>:\"/\\|?*"))
+        sourceName.replace(ch, QLatin1Char('_'));
+    if (sourceName.trimmed().isEmpty())
+        sourceName = QStringLiteral("3D-Model-Source");
+    const QString timestamp = QDateTime::currentDateTime().toString(
+        QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString defaultName = QStringLiteral("%1-snap-%2.png").arg(sourceName, timestamp);
+
     QString path = QFileDialog::getSaveFileName(
         QApplication::activeWindow(),
         QStringLiteral("Save 3D Model Snapshot"),
-        QStringLiteral("3D-Model-Snapshot.png"),
+        defaultName,
         QStringLiteral("PNG Image (*.png)"));
     if (path.isEmpty())
         return false;
@@ -3332,14 +3351,19 @@ obs_properties_t *source_properties(void *opaque)
         "this window is open. When it closes, OBS keeps the last image; "
         "3D rendering and autorotation pause until the window is opened again "
         "or a setting changes.", OBS_TEXT_INFO);
-    obs_properties_add_button2(props, "save_snapshot_png", "Save Snapshot as PNG…",
-                               save_snapshot_png_clicked, data);
+    obs_property_t *save_snapshot_button = obs_properties_add_button2(
+        props, "save_snapshot_png", "Save Snapshot as PNG…",
+        save_snapshot_png_clicked, data);
+    obs_property_set_enabled(save_snapshot_button,
+        data && data->vertex_count > 0 && !data->render_materials.empty());
 
     // Keep both file selectors together in one section so their labels and
     // path controls share the same OBS form alignment.
     obs_properties_t *file_group = obs_properties_create();
-    obs_properties_add_path(file_group, "obj_path", "Model File (OBJ)", OBS_PATH_FILE,
-                            "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
+    obs_property_t *obj_path = obs_properties_add_path(
+        file_group, "obj_path", "Model File (OBJ)", OBS_PATH_FILE,
+        "Wavefront OBJ (*.obj);;All files (*.*)", nullptr);
+    obs_property_set_modified_callback(obj_path, obj_path_modified);
     // Selecting an unchanged path does not generate an OBS settings update.
     obs_properties_add_button2(file_group, "reload_obj", "Reload Model",
                                reload_obj_clicked, data);
