@@ -968,6 +968,10 @@ protected:
 
         if (event->type() == QEvent::MouseButtonPress) {
             auto *mouse = static_cast<QMouseEvent *>(event);
+            // The gizmo owns its entire rectangular area, including transparent
+            // corners and gaps between rings. Never start a camera drag there.
+            if (isInsideLightGizmo(mouse->globalPosition()))
+                return true;
             if (mouse->button() != Qt::LeftButton &&
                 mouse->button() != Qt::RightButton &&
                 mouse->button() != Qt::MiddleButton)
@@ -1007,10 +1011,19 @@ protected:
         }
 
         if (event->type() == QEvent::MouseMove) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (isInsideLightGizmo(mouse->globalPosition())) {
+                // If a camera drag began outside and crosses the gizmo, pause
+                // camera movement inside it and reset the delta origin. This
+                // prevents both unintended model motion and a jump on exit.
+                if (active_button_ != Qt::NoButton) {
+                    last_widget_position_ = mouse->position();
+                    last_image_position_ = mapToImageCoordinates(mouse->position());
+                }
+                return true;
+            }
             if (active_button_ == Qt::NoButton)
                 return QObject::eventFilter(watched, event);
-
-            auto *mouse = static_cast<QMouseEvent *>(event);
             // Keep orbit sensitivity in OBSQTDisplay widget pixels. The
             // model's rendered size and the source render-target resolution
             // must not change the number of degrees per mouse pixel.
@@ -1106,6 +1119,8 @@ protected:
 
         if (event->type() == QEvent::Wheel) {
             auto *wheel = static_cast<QWheelEvent *>(event);
+            if (isInsideLightGizmo(wheel->globalPosition()))
+                return true;
             const QPointF localPosition = wheel->position();
             if (!getPreviewImageRect().contains(localPosition) ||
                 wheel->angleDelta().y() == 0)
@@ -1123,6 +1138,23 @@ protected:
     }
 
 private:
+    bool isInsideLightGizmo(const QPointF &globalPosition) const
+    {
+        if (!obsQtDisplay_)
+            return false;
+        QWidget *dialog = obsQtDisplay_->window();
+        if (!dialog)
+            return false;
+        auto *overlay = dialog->findChild<LightDirectionOverlay *>(
+            QStringLiteral("3dModelLightDirectionOverlay"),
+            Qt::FindDirectChildrenOnly);
+        if (!overlay || !overlay->isVisible())
+            return false;
+        const QRect globalRect(overlay->mapToGlobal(QPoint(0, 0)),
+                               overlay->size());
+        return globalRect.contains(globalPosition.toPoint());
+    }
+
     void applyValues(const std::vector<std::pair<const char *, double>> &values)
     {
         if (!source_ || !source_->source)
