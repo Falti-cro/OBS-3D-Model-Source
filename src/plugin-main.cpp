@@ -447,59 +447,91 @@ protected:
         const V3 origin{0,0,0};
         const V3 Y{0,1,0};
 
-        // Compact light compass: a horizontal azimuth ring and a meridian
-        // arc replace the unrelated XYZ axis tripod. The live light vector
-        // remains the golden pointer, so the widget always shows the actual
-        // direction used by the renderer.
-        // The gizmo points toward the light source, opposite to the
-        // direction in which the shader's light rays travel.
-        // Keep the renderer's vertical sign convention (so elevation
-        // remains unchanged), but reverse the horizontal compass direction.
-        // The previous full-vector negation made the gizmo's azimuth point
-        // 180 degrees away from the user-facing Azimuth control.
+        // Spherical light-direction gizmo:
+        // blue upper hemisphere, blue vertical meridian ring, gold equator,
+        // and a gold live arrow pointing toward the current light direction.
         V3 ray=norm({source_->light_direction[0],-source_->light_direction[1],
                      source_->light_direction[2]});
         if(std::sqrt(dot(ray,ray))<0.5) ray=norm({0.4,-0.7,-0.4});
         V3 horizontal=norm({ray.x,0.0,ray.z});
         if(std::sqrt(dot(horizontal,horizontal))<0.5) horizontal={0.0,0.0,1.0};
 
-        const double compassRadius=0.94;
-        const QColor ringColor(150,165,180,185);
-        auto addCompassLine=[&](V3 a,V3 b,QColor color,double radius=0.012) {
-            cylinder(a,b,radius,color,8);
+        const double domeRadius=1.12;
+        const double equatorRadius=0.98;
+        const double meridianRadius=0.76;
+        const QColor blueGlow(0,125,255,42);
+        const QColor blueLine(20,155,255,225);
+        const QColor blueHighlight(105,220,255,245);
+        const QColor goldGlow(255,145,0,55);
+        const QColor goldLine(255,170,0,245);
+        const QColor goldHighlight(255,220,55,255);
+
+        auto glowingLine=[&](V3 a,V3 b,QColor glow,QColor core,
+                             double coreRadius=0.010) {
+            cylinder(a,b,coreRadius*2.7,glow,10);
+            cylinder(a,b,coreRadius,core,12);
         };
-        // Azimuth compass ring in the XZ (horizontal) plane.
-        for(int i=0;i<64;++i) {
-            const double a0=6.283185307179586*i/64.0;
-            const double a1=6.283185307179586*(i+1)/64.0;
-            addCompassLine({std::sin(a0)*compassRadius,0,std::cos(a0)*compassRadius},
-                           {std::sin(a1)*compassRadius,0,std::cos(a1)*compassRadius},
-                           ringColor,0.009);
-        }
-        // Cardinal/intercardinal ticks make horizontal rotation intuitive.
-        for(int i=0;i<16;++i) {
-            const double a=6.283185307179586*i/16.0;
-            const double r0=(i%2==0)?0.82:0.87;
-            addCompassLine({std::sin(a)*r0,0,std::cos(a)*r0},
-                           {std::sin(a)*compassRadius,0,std::cos(a)*compassRadius},
-                           QColor(185,195,205,210),i%2==0?0.014:0.009);
-        }
-        // Elevation arc in the vertical plane defined by the current azimuth.
-        const double elevation=std::asin(std::clamp(ray.y,-1.0,1.0));
-        V3 previous=horizontal*compassRadius;
-        for(int i=1;i<=32;++i) {
-            const double a=elevation*i/32.0;
-            V3 next=horizontal*(std::cos(a)*compassRadius)+Y*(std::sin(a)*compassRadius);
-            addCompassLine(previous,next,QColor(90,175,225,210),0.012);
-            previous=next;
+
+        // Wireframe latitude lines on the upper hemisphere.
+        for(int latitude=1;latitude<=5;++latitude) {
+            const double elevation=(1.57079632679*latitude)/6.0;
+            const double ringRadius=domeRadius*std::cos(elevation);
+            const double y=domeRadius*std::sin(elevation);
+            for(int segment=0;segment<96;++segment) {
+                const double a0=6.28318530718*segment/96.0;
+                const double a1=6.28318530718*(segment+1)/96.0;
+                V3 p0{ringRadius*std::sin(a0),y,ringRadius*std::cos(a0)};
+                V3 p1{ringRadius*std::sin(a1),y,ringRadius*std::cos(a1)};
+                glowingLine(p0,p1,blueGlow,blueLine,0.0065);
+            }
         }
 
-        // Golden pointer: direction in which light rays travel.
-        const V3 arrowEnd=ray*1.12;
-        const V3 arrowBase=ray*0.25;
-        cylinder(arrowBase,arrowEnd-ray*0.22,0.045,QColor(238,170,22),16);
-        cone(arrowEnd-ray*0.28,arrowEnd,0.115,QColor(255,198,35),20);
-        sphere(origin,0.105,QColor(225,230,236));
+        // Meridians running from the crown down to the equator.
+        for(int meridian=0;meridian<12;++meridian) {
+            const double azimuth=6.28318530718*meridian/12.0;
+            V3 previous{0.0,domeRadius,0.0};
+            for(int segment=1;segment<=28;++segment) {
+                const double elevation=1.57079632679-
+                    (1.57079632679*segment/28.0);
+                V3 next{std::sin(azimuth)*std::cos(elevation)*domeRadius,
+                        std::sin(elevation)*domeRadius,
+                        std::cos(azimuth)*std::cos(elevation)*domeRadius};
+                glowingLine(previous,next,blueGlow,blueLine,0.0065);
+                previous=next;
+            }
+        }
+
+        // Gold horizontal equator ring.
+        for(int segment=0;segment<96;++segment) {
+            const double a0=6.28318530718*segment/96.0;
+            const double a1=6.28318530718*(segment+1)/96.0;
+            V3 p0{std::sin(a0)*equatorRadius,0.0,
+                  std::cos(a0)*equatorRadius};
+            V3 p1{std::sin(a1)*equatorRadius,0.0,
+                  std::cos(a1)*equatorRadius};
+            glowingLine(p0,p1,goldGlow,goldLine,0.021);
+        }
+
+        // Blue vertical ring in the current light's meridian plane.
+        for(int segment=0;segment<96;++segment) {
+            const double a0=6.28318530718*segment/96.0;
+            const double a1=6.28318530718*(segment+1)/96.0;
+            V3 p0=horizontal*(std::cos(a0)*meridianRadius)+
+                  Y*(std::sin(a0)*meridianRadius);
+            V3 p1=horizontal*(std::cos(a1)*meridianRadius)+
+                  Y*(std::sin(a1)*meridianRadius);
+            glowingLine(p0,p1,blueGlow,blueHighlight,0.018);
+        }
+
+        // Live gold direction arrow and luminous center.
+        const V3 arrowStart=ray*0.10;
+        const V3 arrowTip=ray*1.42;
+        const V3 arrowBase=ray*1.12;
+        cylinder(arrowStart,arrowBase,0.052,goldGlow,16);
+        cylinder(arrowStart,arrowBase,0.025,goldHighlight,16);
+        cone(arrowBase,arrowTip,0.135,goldLine,24);
+        sphere(origin,0.145,QColor(255,178,0,255));
+        sphere(origin,0.105,QColor(255,220,55,255));
 
         // Fixed isometric camera looking at the origin.
         const V3 camera=norm({3.4,2.7,4.2});
@@ -3264,7 +3296,7 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "camera_zoom", 2.0);
     obs_data_set_default_double(settings, "camera_height", 0.0);
     obs_data_set_default_double(settings, "camera_tilt", 0.0);
-    obs_data_set_default_double(settings, "camera_fov", 53.13);
+    obs_data_set_default_double(settings, "camera_fov", 30.0);
     obs_data_set_default_double(settings, "camera_pan_x", 0.0);
     obs_data_set_default_double(settings, "camera_pan_y", 0.0);
     obs_data_set_default_bool(settings, "preview_show_floor", false);
