@@ -38,6 +38,7 @@
 #include <set>
 #include <map>
 #include <limits>
+#include <memory>
 
 #include "obj-loader.hpp"
 
@@ -293,7 +294,7 @@ struct ModelSource {
     gs_stagesurf_t *readback = nullptr;
     std::shared_ptr<std::atomic<bool>> properties_open =
         std::make_shared<std::atomic<bool>>(false);
-    bool snapshot_valid = false;
+    std::atomic<bool> snapshot_valid{false};
     std::chrono::steady_clock::time_point last_snapshot_time{};
     uint32_t width = 1920;
     uint32_t height = 1080;
@@ -2658,7 +2659,7 @@ void source_update(void *opaque, obs_data_t *settings)
     }
 
     // Settings changes require one fresh frame even when the editor is closed.
-    data->snapshot_valid = false;
+    data->snapshot_valid.store(false);
 
     // Snapshot after new-file defaults have been applied. This keeps Undo/Redo
     // consistent: undo restores the previous model and its exact parameters.
@@ -2895,7 +2896,7 @@ void source_render(void *opaque, gs_effect_t *)
     constexpr auto snapshotInterval = std::chrono::milliseconds(33);
     const bool editorOpen = data->properties_open &&
         data->properties_open->load();
-    const bool refreshSnapshot = !data->snapshot_valid ||
+    const bool refreshSnapshot = !data->snapshot_valid.load() ||
         (editorOpen && (data->last_snapshot_time.time_since_epoch().count() == 0 ||
          now - data->last_snapshot_time >= snapshotInterval));
     if (!refreshSnapshot) {
@@ -3069,7 +3070,7 @@ void source_render(void *opaque, gs_effect_t *)
     gs_enable_depth_test(false);
     gs_set_cull_mode(GS_BACK);
     gs_texrender_end(data->target);
-    data->snapshot_valid = true;
+    data->snapshot_valid.store(true);
 
     if (caller_state_changed) {
         gs_rect restored_viewport{};
