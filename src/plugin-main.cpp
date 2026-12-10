@@ -624,7 +624,8 @@ protected:
         return QPointF(width()*0.5+(x-width()*0.5)*1.30,
                        height()*0.5+(y-height()*0.5)*1.30);
     }
-    double nearestRingParameter(const QPointF &pos, Ring ring, double azimuth) const {
+    double nearestRingParameter(const QPointF &pos, Ring ring, double azimuth,
+                                 double *distanceSquared = nullptr) const {
         const double az=azimuth*kLightPi/180.0;
         const V3 horizontal{std::sin(az),0.0,std::cos(az)};
         const V3 vertical{0.0,1.0,0.0};
@@ -640,6 +641,7 @@ protected:
             const double d=dx*dx+dy*dy;
             if(d<best){best=d;parameter=t*180.0/kLightPi;}
         }
+        if (distanceSquared) *distanceSquared = best;
         return best<=36.0*36.0 ? parameter : std::numeric_limits<double>::quiet_NaN();
     }
     void mousePressEvent(QMouseEvent *event) override {
@@ -698,9 +700,12 @@ protected:
             obs_data_t *settings=obs_source_get_settings(source_->source);
             double az=0.0;
             if(settings){ensure_light_angles(settings);az=obs_data_get_double(settings,"light_azimuth");obs_data_release(settings);}
-            const double b=nearestRingParameter(event->position(),Ring::Elevation,az);
-            const double v=nearestRingParameter(event->position(),Ring::Azimuth,az);
-            hoverRing_=std::isfinite(b)?Ring::Elevation:(std::isfinite(v)?Ring::Azimuth:Ring::None);
+            double blueDistance=0.0, magentaDistance=0.0;
+            const double b=nearestRingParameter(event->position(),Ring::Elevation,az,&blueDistance);
+            const double v=nearestRingParameter(event->position(),Ring::Azimuth,az,&magentaDistance);
+            hoverRing_=!std::isfinite(b) && !std::isfinite(v) ? Ring::None
+                : (!std::isfinite(v) || (std::isfinite(b) && blueDistance<=magentaDistance))
+                    ? Ring::Elevation : Ring::Azimuth;
             setCursor(hoverRing_==Ring::None?Qt::ArrowCursor:Qt::OpenHandCursor);
             update();
             event->accept();
