@@ -238,12 +238,6 @@ struct ModelSource {
     gs_eparam_t *param_light_y = nullptr;
     gs_eparam_t *param_light_z = nullptr;
     gs_eparam_t *param_light_intensity = nullptr;
-    gs_eparam_t *param_point_light_x = nullptr;
-    gs_eparam_t *param_point_light_y = nullptr;
-    gs_eparam_t *param_point_light_z = nullptr;
-    gs_eparam_t *param_point_light_intensity = nullptr;
-    gs_eparam_t *param_point_light_attenuation = nullptr;
-    gs_eparam_t *param_point_light_color = nullptr;
     gs_eparam_t *param_ambient_intensity = nullptr;
     gs_eparam_t *param_specular_intensity = nullptr;
     gs_eparam_t *param_environment_tex = nullptr;
@@ -324,11 +318,6 @@ struct ModelSource {
     bool preview_show_floor = false;
     float light_direction[3] = {-0.63f, -0.36f, 0.78f};
     float light_intensity = 4.0f;
-    bool point_light_enabled = false;
-    float point_light_position[3] = {0.0f, 2.0f, 0.0f};
-    float point_light_intensity = 4.0f;
-    float point_light_attenuation = 0.0005f;
-    uint32_t point_light_color = 0xFFC040;
     float ambient_intensity = 0.9f;
     float specular_intensity = 2.0f;
     bool force_lighting = true;
@@ -790,158 +779,6 @@ private:
     QPointer<QWidget> preview_;
 };
 
-class PointLightPreviewOverlay final : public QWidget {
-public:
-    PointLightPreviewOverlay(ModelSource *source, QWidget *preview, QWidget *dialog)
-        : QWidget(dialog), source_(source), preview_(preview)
-    {
-        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
-        setObjectName(QStringLiteral("3dModelPointLightPreviewOverlay"));
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_TranslucentBackground);
-        setAttribute(Qt::WA_NoSystemBackground);
-        setAutoFillBackground(false);
-        setStyleSheet(QStringLiteral("background: transparent;"));
-        auto *timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this]() {
-            if (preview_ && preview_->isVisible()) {
-                setFixedSize(preview_->size());
-                move(preview_->mapToGlobal(QPoint(0, 0)));
-                if (!isVisible())
-                    show();
-            } else if (isVisible()) {
-                hide();
-            }
-            update();
-        });
-        timer->start(33);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        if (!source_ || !preview_ || !source_->point_light_enabled ||
-            width() <= 0 || height() <= 0 || source_->width == 0 || source_->height == 0)
-            return;
-
-        const double radians = 0.01745329251994329577;
-        double x = source_->point_light_position[0] * 180.0 * source_->scale[0];
-        double y = source_->point_light_position[1] * 180.0 * source_->scale[1];
-        double z = source_->point_light_position[2] * 180.0 * source_->scale[2];
-        auto rotate = [&](double angle, int axis) {
-            const double sn = std::sin(angle), cs = std::cos(angle);
-            if (axis == 0) { const double ny = y * cs - z * sn; z = y * sn + z * cs; y = ny; }
-            else if (axis == 1) { const double nx = x * cs + z * sn; z = -x * sn + z * cs; x = nx; }
-            else { const double nx = x * cs - y * sn; y = x * sn + y * cs; x = nx; }
-        };
-        rotate_vector_by_quaternion(x, y, z, source_->orientation);
-        rotate(source_->camera_orbit_y * radians, 1);
-        rotate(source_->camera_orbit_x * radians, 0);
-        rotate(source_->camera_tilt * radians, 0);
-        y -= source_->camera_height;
-        x *= source_->camera_zoom;
-        y *= source_->camera_zoom;
-        z = z * source_->camera_zoom + source_->position[2];
-
-        const double focal = (static_cast<double>(source_->height) * 0.5) /
-            std::max(std::tan(source_->camera_fov * 0.00872664625997), 0.0001);
-        const double depth = std::max(focal + z, focal * 0.1);
-        const double px = source_->width * 0.5 + source_->position[0] +
-            source_->camera_pan_x + x * focal / depth;
-        const double py = source_->height * 0.5 + source_->position[1] +
-            source_->camera_pan_y + y * focal / depth;
-        const QPointF center(px * width() / source_->width,
-                             py * height() / source_->height);
-        if (center.x() < -40 || center.y() < -40 ||
-            center.x() > width() + 40 || center.y() > height() + 40)
-            return;
-
-        // Match the helper-line depth test: project the model's actual
-        // triangles and compare their interpolated camera depth at the bulb
-        // center. If any surface is nearer than the bulb, hide the bulb.
-        auto transform_vertex = [&](const std::array<float, 3> &position) {
-            double vx = position[0] * 180.0 * source_->scale[0];
-            double vy = position[1] * 180.0 * source_->scale[1];
-            double vz = position[2] * 180.0 * source_->scale[2];
-            auto rotate = [&](double angle, int axis) {
-                const double sn = std::sin(angle), cs = std::cos(angle);
-                if (axis == 0) { const double ny = vy * cs - vz * sn; vz = vy * sn + vz * cs; vy = ny; }
-                else if (axis == 1) { const double nx = vx * cs + vz * sn; vz = -vx * sn + vz * cs; vx = nx; }
-                else { const double nx = vx * cs - vy * sn; vy = vx * sn + vy * cs; vx = nx; }
-            };
-            rotate_vector_by_quaternion(x, y, z, source_->orientation);
-            rotate(source_->camera_orbit_y * radians, 1);
-            rotate(source_->camera_orbit_x * radians, 0);
-            rotate(source_->camera_tilt * radians, 0);
-            vy -= source_->camera_height;
-            vx *= source_->camera_zoom;
-            vy *= source_->camera_zoom;
-            vz = vz * source_->camera_zoom + source_->position[2];
-            return std::array<double, 3>{{vx, vy, vz}};
-        };
-        auto project_vertex = [&](const std::array<double, 3> &v, double &sx, double &sy) {
-            const double d = focal + v[2];
-            if (d <= focal * 0.1) return false;
-            sx = source_->width * 0.5 + source_->position[0] + source_->camera_pan_x + v[0] * focal / d;
-            sy = source_->height * 0.5 + source_->position[1] + source_->camera_pan_y + v[1] * focal / d;
-            return true;
-        };
-        const double bulb_depth = focal + z;
-        bool bulb_occluded = false;
-        const auto &vertices = source_->mesh.vertices;
-        for (size_t i = 0; i + 2 < vertices.size(); i += 3) {
-            const auto a = transform_vertex(vertices[i].position);
-            const auto b = transform_vertex(vertices[i + 1].position);
-            const auto d = transform_vertex(vertices[i + 2].position);
-            double ax, ay, bx, by, dx, dy;
-            if (!project_vertex(a, ax, ay) || !project_vertex(b, bx, by) ||
-                !project_vertex(d, dx, dy))
-                continue;
-            const double denom = (by - dy) * (ax - dx) + (dx - bx) * (ay - dy);
-            if (std::abs(denom) < 1.0e-8) continue;
-            const double wa = ((by - dy) * (px - dx) + (dx - bx) * (py - dy)) / denom;
-            const double wb = ((dy - ay) * (px - dx) + (ax - dx) * (py - dy)) / denom;
-            const double wc = 1.0 - wa - wb;
-            if (wa < -1.0e-5 || wb < -1.0e-5 || wc < -1.0e-5) continue;
-            const double inverse_depth = wa / (focal + a[2]) +
-                                         wb / (focal + b[2]) +
-                                         wc / (focal + d[2]);
-            if (inverse_depth > 0.0 && 1.0 / inverse_depth < bulb_depth - 0.5) {
-                bulb_occluded = true;
-                break;
-            }
-        }
-        if (bulb_occluded) return;
-
-        const QRgb packed = static_cast<QRgb>(source_->point_light_color);
-        const QColor color(qBlue(packed), qGreen(packed), qRed(packed));
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        QRadialGradient glow(center, 24.0);
-        QColor outer = color;
-        outer.setAlpha(0);
-        QColor inner = color;
-        inner.setAlpha(150);
-        glow.setColorAt(0.0, inner);
-        glow.setColorAt(1.0, outer);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(glow);
-        painter.drawEllipse(center, 24.0, 24.0);
-        painter.setPen(QPen(color.lighter(155), 1.5));
-        painter.setBrush(color);
-        painter.drawEllipse(center, 9.0, 9.0);
-        painter.setPen(QPen(QColor(255, 255, 255, 210), 1.0));
-        painter.setBrush(QColor(255, 255, 255, 90));
-        painter.drawEllipse(center + QPointF(-2.5, -2.5), 3.0, 3.0);
-    }
-
-private:
-    ModelSource *source_ = nullptr;
-    QPointer<QWidget> preview_;
-};
-
-
-
 // Handles camera gestures on the actual OBS preview widget. Using an event
 // filter avoids a separate transparent top-level window competing with the
 // native OBSQTDisplay for mouse input.
@@ -1339,15 +1176,6 @@ void install_light_direction_overlay(ModelSource *source)
             overlay->move(topRight);
             overlay->show();
             overlay->raise();
-
-            auto *pointOverlay = dialog->findChild<PointLightPreviewOverlay *>(
-                QStringLiteral("3dModelPointLightPreviewOverlay"), Qt::FindDirectChildrenOnly);
-            if (!pointOverlay)
-                pointOverlay = new PointLightPreviewOverlay(source, display, dialog);
-            pointOverlay->setFixedSize(display->size());
-            pointOverlay->move(display->mapToGlobal(QPoint(0, 0)));
-            pointOverlay->show();
-            pointOverlay->raise();
 
             auto *cameraFilter = dialog->findChild<CameraInteractionEventFilter *>(
                 QStringLiteral("3dModelCameraInteractionEventFilter"));
@@ -2545,13 +2373,6 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     data->camera_tilt = static_cast<float>(obs_data_get_double(settings, "camera_tilt"));
     light_direction_from_settings(settings, data->light_direction);
     data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
-    data->point_light_enabled = obs_data_get_bool(settings, "point_light_enabled");
-    data->point_light_position[0] = static_cast<float>(obs_data_get_double(settings, "point_light_x"));
-    data->point_light_position[1] = static_cast<float>(obs_data_get_double(settings, "point_light_y"));
-    data->point_light_position[2] = static_cast<float>(obs_data_get_double(settings, "point_light_z"));
-    data->point_light_intensity = static_cast<float>(obs_data_get_double(settings, "point_light_intensity"));
-    data->point_light_attenuation = static_cast<float>(obs_data_get_double(settings, "point_light_attenuation"));
-    data->point_light_color = static_cast<uint32_t>(obs_data_get_int(settings, "point_light_color"));
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
     data->force_lighting = obs_data_get_bool(settings, "force_lighting");
@@ -2658,12 +2479,6 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
         data->param_light_y = gs_effect_get_param_by_name(data->effect, "light_y");
         data->param_light_z = gs_effect_get_param_by_name(data->effect, "light_z");
         data->param_light_intensity = gs_effect_get_param_by_name(data->effect, "light_intensity");
-        data->param_point_light_x = gs_effect_get_param_by_name(data->effect, "point_light_view_x");
-        data->param_point_light_y = gs_effect_get_param_by_name(data->effect, "point_light_view_y");
-        data->param_point_light_z = gs_effect_get_param_by_name(data->effect, "point_light_view_z");
-        data->param_point_light_intensity = gs_effect_get_param_by_name(data->effect, "point_light_intensity");
-        data->param_point_light_attenuation = gs_effect_get_param_by_name(data->effect, "point_light_attenuation");
-        data->param_point_light_color = gs_effect_get_param_by_name(data->effect, "point_light_color");
         data->param_ambient_intensity = gs_effect_get_param_by_name(data->effect, "ambient_intensity");
         data->param_specular_intensity = gs_effect_get_param_by_name(data->effect, "specular_intensity");
         data->param_environment_tex = gs_effect_get_param_by_name(data->effect, "environment_tex");
@@ -2805,13 +2620,6 @@ void source_update(void *opaque, obs_data_t *settings)
         obs_data_set_double(settings, "light_z", 0.78);
         set_light_angles_from_xyz(settings, -0.63, -0.36, 0.78);
         obs_data_set_double(settings, "light_intensity", 4.0);
-        obs_data_set_bool(settings, "point_light_enabled", false);
-        obs_data_set_double(settings, "point_light_x", 0.0);
-        obs_data_set_double(settings, "point_light_y", 2.0);
-        obs_data_set_double(settings, "point_light_z", 0.0);
-        obs_data_set_double(settings, "point_light_intensity", 4.0);
-        obs_data_set_double(settings, "point_light_attenuation", 0.0005);
-        obs_data_set_int(settings, "point_light_color", 0xFFC040);
         obs_data_set_double(settings, "ambient_intensity", 0.9);
         obs_data_set_double(settings, "specular_intensity", 2.0);
         // Do not let an MTL illum=0 flag silently disable the main light.
@@ -2875,13 +2683,6 @@ void source_update(void *opaque, obs_data_t *settings)
     data->preview_show_floor = obs_data_get_bool(settings, "preview_show_floor");
     light_direction_from_settings(settings, data->light_direction);
     data->light_intensity = static_cast<float>(obs_data_get_double(settings, "light_intensity"));
-    data->point_light_enabled = obs_data_get_bool(settings, "point_light_enabled");
-    data->point_light_position[0] = static_cast<float>(obs_data_get_double(settings, "point_light_x"));
-    data->point_light_position[1] = static_cast<float>(obs_data_get_double(settings, "point_light_y"));
-    data->point_light_position[2] = static_cast<float>(obs_data_get_double(settings, "point_light_z"));
-    data->point_light_intensity = static_cast<float>(obs_data_get_double(settings, "point_light_intensity"));
-    data->point_light_attenuation = static_cast<float>(obs_data_get_double(settings, "point_light_attenuation"));
-    data->point_light_color = static_cast<uint32_t>(obs_data_get_int(settings, "point_light_color"));
     data->ambient_intensity = static_cast<float>(obs_data_get_double(settings, "ambient_intensity"));
     data->specular_intensity = static_cast<float>(obs_data_get_double(settings, "specular_intensity"));
     data->lighting_diagnostics_logged = false;
@@ -3170,40 +2971,6 @@ void source_render(void *opaque, gs_effect_t *)
     gs_effect_set_float(data->param_light_y, data->light_direction[1]);
     gs_effect_set_float(data->param_light_z, data->light_direction[2]);
     gs_effect_set_float(data->param_light_intensity, data->light_intensity);
-    // Convert the point light from model-local coordinates into the same
-    // camera-space coordinates used by VSModel.
-    // OBJ vertices are scaled by 180 in VSModel; the point-light
-    // coordinates must use the identical model-space scale.
-    float plx = data->point_light_position[0] * 180.0f * data->scale[0];
-    float ply = data->point_light_position[1] * 180.0f * data->scale[1];
-    float plz = data->point_light_position[2] * 180.0f * data->scale[2];
-    rotate_vector_by_quaternion(plx, ply, plz, data->orientation);
-    const float point_radians = 0.01745329251994329577f;
-    auto rotate_camera_axis = [&](float angle, int axis) {
-        const float sn = std::sin(angle), cs = std::cos(angle);
-        if (axis == 0) { const float ny = ply * cs - plz * sn; plz = ply * sn + plz * cs; ply = ny; }
-        else if (axis == 1) { const float nx = plx * cs + plz * sn; plz = -plx * sn + plz * cs; plx = nx; }
-        else { const float nx = plx * cs - ply * sn; ply = plx * sn + ply * cs; plx = nx; }
-    };
-    rotate_camera_axis(data->camera_orbit_y * point_radians, 1);
-    rotate_camera_axis(data->camera_orbit_x * point_radians, 0);
-    rotate_camera_axis(data->camera_tilt * point_radians, 0);
-    ply -= data->camera_height;
-    plx *= data->camera_zoom; ply *= data->camera_zoom;
-    plz = plz * data->camera_zoom + data->position[2];
-    gs_effect_set_float(data->param_point_light_x, plx);
-    gs_effect_set_float(data->param_point_light_y, ply);
-    gs_effect_set_float(data->param_point_light_z, plz);
-    gs_effect_set_float(data->param_point_light_intensity,
-                        data->point_light_enabled ? data->point_light_intensity : 0.0f);
-    gs_effect_set_float(data->param_point_light_attenuation, data->point_light_attenuation);
-    vec4 point_color;
-    // OBS color properties store colors as 0xAABBGGRR (R in the low byte).
-    vec4_set(&point_color,
-             (data->point_light_color & 0xFF) / 255.0f,
-             ((data->point_light_color >> 8) & 0xFF) / 255.0f,
-             ((data->point_light_color >> 16) & 0xFF) / 255.0f, 1.0f);
-    gs_effect_set_vec4(data->param_point_light_color, &point_color);
     gs_effect_set_float(data->param_ambient_intensity, data->ambient_intensity);
     gs_effect_set_float(data->param_specular_intensity, data->specular_intensity);
     gs_effect_set_float(data->param_force_lighting, data->force_lighting ? 1.0f : 0.0f);
@@ -3481,17 +3248,6 @@ obs_properties_t *source_properties(void *opaque)
     obs_properties_add_float_slider(lighting, "environment_intensity", "Environment Map Intensity", 0.0, 10.0, 0.01);
     obs_properties_add_group(props, "lighting_section", "Main Directional Light", OBS_GROUP_NORMAL, lighting);
 
-    // Independent omnidirectional point light.
-    obs_properties_t *point_light = obs_properties_create();
-    obs_properties_add_bool(point_light, "point_light_enabled", "Enable Point Light");
-    obs_properties_add_float_slider(point_light, "point_light_x", "Position X", -10.0, 10.0, 0.01);
-    obs_properties_add_float_slider(point_light, "point_light_y", "Position Y", -10.0, 10.0, 0.01);
-    obs_properties_add_float_slider(point_light, "point_light_z", "Position Z", -10.0, 10.0, 0.01);
-    obs_properties_add_float_slider(point_light, "point_light_intensity", "Intensity", 0.0, 30.0, 0.1);
-    obs_properties_add_float_slider(point_light, "point_light_attenuation", "Attenuation", 0.0, 0.01, 0.0001);
-    obs_properties_add_color(point_light, "point_light_color", "Color");
-    obs_properties_add_group(props, "point_light_section", "Point Light", OBS_GROUP_NORMAL, point_light);
-
     return props;
 }
 
@@ -3537,13 +3293,6 @@ void source_defaults(obs_data_t *settings)
     obs_data_set_default_double(settings, "light_azimuth", 0.0);
     obs_data_set_default_double(settings, "light_elevation", 0.0);
     obs_data_set_default_double(settings, "light_intensity", 4.0);
-    obs_data_set_default_bool(settings, "point_light_enabled", false);
-    obs_data_set_default_double(settings, "point_light_x", 0.0);
-    obs_data_set_default_double(settings, "point_light_y", 2.0);
-    obs_data_set_default_double(settings, "point_light_z", 0.0);
-    obs_data_set_default_double(settings, "point_light_intensity", 4.0);
-    obs_data_set_default_double(settings, "point_light_attenuation", 0.0005);
-    obs_data_set_default_int(settings, "point_light_color", 0x40C0FF);
     obs_data_set_default_double(settings, "ambient_intensity", 0.9);
     obs_data_set_default_double(settings, "specular_intensity", 2.0);
     obs_data_set_default_bool(settings, "force_lighting", true);
