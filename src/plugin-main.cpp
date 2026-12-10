@@ -504,7 +504,7 @@ protected:
         // Orthogonal circular rings, identical radii, both planes containing
         // the light-direction axis so the pair follows the arrow.
         rectangularRing(horizontal,vertical,blueFace,blueEdge);
-        rectangularRing(worldX,worldZ,goldFace,goldEdge);
+        rectangularRing(worldZ,worldX,goldFace,goldEdge);
 
         // Layered corona and flame-like prominences around a textured Sun.
         sphere(origin,0.37,QColor(255,125,0,72));
@@ -627,7 +627,7 @@ protected:
             const double t=2.0*kLightPi*i/360.0;
             const V3 p=ring==Ring::Elevation
                 ? (horizontal*std::cos(t)+vertical*std::sin(t))*0.86
-                : (x*std::cos(t)+z*std::sin(t))*0.86;
+                : (x*std::sin(t)+z*std::cos(t))*0.86;
             const QPointF q=projectGizmoPoint(p);
             const double dx=q.x()-pos.x(),dy=q.y()-pos.y();
             const double d=dx*dx+dy*dy;
