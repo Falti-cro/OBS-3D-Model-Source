@@ -1028,7 +1028,7 @@ void remove_plugin_undo_redo_filter()
     undo_redo_event_filter = nullptr;
 }
 
-const char *source_name(void *) { return "3D Model Source (OBJ)"; }
+const char *source_name(void *) { return "3D Model"; }
 
 void autorotate_hotkey(void *opaque, obs_hotkey_id, obs_hotkey_t *, bool pressed)
 {
