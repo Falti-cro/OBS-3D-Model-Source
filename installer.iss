@@ -1,4 +1,4 @@
-#define MyAppName "OBS 3D Model Source"
+#define MyAppName "3D Model"
 #ifndef MyAppVersion
   #define MyAppVersion "0.1.0"
 #endif
@@ -8,7 +8,7 @@ AppId={{D36A9C41-8F2B-4E73-A2C6-5B1D7F904E18}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher=Falti-cro
-AppPublisherURL=https://github.com/Falti-cro/OBS-3D-Model-Source
+AppPublisherURL=https://github.com/Falti-cro/obs-3d-model-source
 DefaultDirName={code:GetOBSDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -19,7 +19,7 @@ ArchitecturesInstallIn64BitMode=x64
 WizardStyle=modern
 Uninstallable=yes
 OutputDir=installer-output
-OutputBaseFilename=OBS-3D-Model-Source-Setup-{#MyAppVersion}
+OutputBaseFilename=3D-Model-Setup-v{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 SetupLogging=yes
