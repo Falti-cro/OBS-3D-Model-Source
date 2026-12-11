@@ -27,7 +27,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: obs-sdk
-          key: obs28-3d-model-source-28.1.2-windows-2022-v1
+          key: obs28-source-28.1.2-windows-2022-v1
 
       - name: Checkout OBS Studio 28.1.2
         if: steps.obs-source-cache.outputs.cache-hit != 'true'
@@ -49,9 +49,9 @@ jobs:
             obs-sdk/build64
             obs-build-dependencies
             build-plugin
-          key: obs28-3d-model-windows-2022-msvc-v1
+          key: obs28-windows-2022-msvc-v1
           restore-keys: |
-            obs28-3d-model-windows-2022-msvc-
+            obs28-windows-2022-msvc-
 
       # The cache contains the complete build64 tree, including the installed
       # obs.lib/obs.dll. Rebuilding the immutable OBS 28.1.2 SDK on every plugin
