@@ -1,8 +1,9 @@
-name: Windows x64 build (OBS 28)
+name: 3D Model - Windows x64 (OBS 28.1.2)
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -10,15 +11,118 @@ concurrency:
   group: obs28-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-2022
     env:
-      PLUGIN_BUILD_VERSION: 0.1.${{ github.run_number }}.${{ github.run_attempt }}
+      PLUGIN_BUILD_VERSION: 0.2.0-dev
     timeout-minutes: 120
     steps:
       - name: Checkout plugin
         uses: actions/checkout@v5
+      - name: Set product version
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF -match '^refs/tags/v(.+)
+      # Cache the complete OBS 28.1.2 source checkout, including its
+      # pinned recursive submodules. The key is stable for this immutable tag.
+      - name: Restore OBS source checkout cache
+        id: obs-source-cache
+        uses: actions/cache@v5
+        with:
+          path: obs-sdk
+          key: obs28-source-28.1.2-windows-2022-v1
+
+      - name: Checkout OBS Studio 28.1.2
+        if: steps.obs-source-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: obsproject/obs-studio
+          ref: 28.1.2
+          path: obs-sdk
+          submodules: recursive
+
+      # Keep the expensive OBS build tree and downloaded/prepared dependencies
+      # between runs. The runner workspace path is stable on GitHub-hosted
+      # Windows runners, so the restored CMake build tree remains reusable.
+      - name: Restore OBS build and dependency cache
+        id: obs-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            obs-sdk/build64
+            obs-build-dependencies
+            build-plugin
+          key: obs28-windows-2022-msvc-v1
+          restore-keys: |
+            obs28-windows-2022-msvc-
+
+      # The cache contains the complete build64 tree, including the installed
+      # obs.lib/obs.dll. Rebuilding the immutable OBS 28.1.2 SDK on every plugin
+      # iteration is unnecessary; build it only when no cache was restored.
+      - name: Build OBS 28 SDK
+        if: steps.obs-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        working-directory: obs-sdk
+        run: |
+          $PSNativeCommandArgumentPassing = "Legacy"
+          # OBS 28.1.2 predates MSVC enum-conversion diagnostics C5286/C5287.
+          # Suppress these compatibility warnings so /WX does not break the SDK build.
+          $env:CFLAGS = "/wd5286 /wd5287"
+          $env:CXXFLAGS = "/wd5286 /wd5287"
+          ./CI/build-windows.ps1 -BuildArch x64 -BuildConfiguration Release
+          cmake --install build64 --config Release
+
+      - name: Configure plugin
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $pwd "obs-sdk"
+          cmake -S . -B build-plugin -A x64 -DOBS_SDK_ROOT="$sdk" -DPLUGIN_BUILD_VERSION="${{ env.PLUGIN_BUILD_VERSION }}"
+
+      - name: Build plugin
+        run: cmake --build build-plugin --config Release
+
+      - name: Stage complete OBS plugin package
+        shell: pwsh
+        run: |
+          $stage = Join-Path $pwd "stage"
+          cmake --install build-plugin --config Release --prefix $stage
+
+          $dll = Join-Path $stage "obs-plugins/64bit/obs-3d-model-source.dll"
+          $shader = Join-Path $stage "data/obs-plugins/obs-3d-model-source/effects/model.effect"
+          if (!(Test-Path $dll)) { throw "Plugin DLL not found: $dll" }
+          if (!(Test-Path $shader)) { throw "Shader not found: $shader" }
+
+          Get-ChildItem $stage -Recurse -File | ForEach-Object {
+            Write-Host ($_.FullName.Substring($stage.Length + 1))
+          }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc "/DPluginVersion=${{ env.PLUGIN_BUILD_VERSION }}" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          $setupName = "3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe"
+          $setup = Join-Path $pwd ("installer-output/" + $setupName)
+          if (!(Test-Path $setup)) { throw "Installer not found: $setup" }
+
+      - name: Upload versioned installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: 3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}
+          path: installer-output/3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
+          if-no-files-found: error
+) { $Matches[1] } else { '0.2.0-dev' }
+          "PLUGIN_BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       # Cache the complete OBS 28.1.2 source checkout, including its
       # pinned recursive submodules. The key is stable for this immutable tag.
@@ -102,15 +206,23 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
-          & $iscc "/DMyAppVersion=${{ env.PLUGIN_BUILD_VERSION }}" installer.iss
+          & $iscc "/DPluginVersion=${{ env.PLUGIN_BUILD_VERSION }}" installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-          $setupName = "OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe"
+          $setupName = "3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe"
           $setup = Join-Path $pwd ("installer-output/" + $setupName)
           if (!(Test-Path $setup)) { throw "Installer not found: $setup" }
 
       - name: Upload versioned installer
         uses: actions/upload-artifact@v6
         with:
-          name: OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}
-          path: installer-output/OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe
+          name: 3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}
+          path: installer-output/3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 3D Model v${{ env.PLUGIN_BUILD_VERSION }}
+          generate_release_notes: true
+          files: installer-output/3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
