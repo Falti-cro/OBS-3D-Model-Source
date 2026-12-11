@@ -1,32 +1,38 @@
-# OBS 3D Model Source
+# 3D Model
 
-A native Windows x64 OBS Studio source for rendering Wavefront OBJ models.
+An OBS Studio source for loading and rendering Wavefront OBJ models.
+
+## What it does
+
+- Loads OBJ geometry and its referenced MTL materials.
+- Uses material colors and supported texture maps, including diffuse, normal, metallic and roughness maps where present.
+- Loads an optional environment map.
+- Provides independent X/Y/Z controls for model position, rotation and scale.
+- Supports autorotation on each axis, with an adjustable RPM value.
+- Provides camera zoom, height, tilt, field of view and pan controls.
+- Includes perspective guide lines for the X, Y and Z axes.
+- Provides a directional light and an optional point light, with controls for direction or position, intensity and color.
+- Renders with transparency into OBS.
+
+The model can be reloaded after the OBJ or its related files have changed. The source also exposes material and lighting controls for adjusting how the model is rendered.
 
 ## Requirements
 
-- OBS Studio 28.x (Windows x64)
-- Windows 10/11 x64
-
-## Features
-
-- OBJ geometry with MTL materials and image textures
-- Per-source position, rotation and scale controls
-- Camera orbit, zoom, height, tilt, field of view and pan
-- Directional and point lighting
-- Environment maps and material texture maps
-- Perspective guides
-- Transparent OBS output
+- OBS Studio 28.x
+- Windows x64
 
 ## Installation
 
-Open the [GitHub Releases](https://github.com/Falti-cro/OBS-3D-Model-Source/releases) page and download the latest **3D-Model-Setup-vX.Y.Z.exe** installer. Run it, select the OBS Studio installation directory if it is not detected automatically, and restart OBS Studio.
+Download the latest installer from [GitHub Releases](https://github.com/Falti-cro/obs-3d-model-source/releases):
 
-The installer places the plugin DLL and shader in the corresponding OBS directories. It is x64-only and validates the selected OBS installation folder.
+**3D-Model-Setup-vX.Y.Z.exe**
 
-## Build and versioning
+Close OBS Studio before installing, then restart OBS.
 
-GitHub Actions builds against OBS Studio 28.1.2 and uploads a versioned installer artifact. Tagged versions (vX.Y.Z) are also published as GitHub Releases with a permanent installer download. Development builds use 0.2.0-dev; official releases use an explicit semantic version independent of the Actions run number.
+## Build
+
+The project uses CMake and the OBS Studio plugin API. GitHub Actions builds the Windows x64 installer. Tagged versions (vX.Y.Z) are published as GitHub Releases.
 
 ## License
 
-GPL-2.0-or-later.
+See the repository license file.
