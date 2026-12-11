@@ -19,16 +19,13 @@ A native Windows x64 OBS Studio source for rendering Wavefront OBJ models.
 
 ## Installation
 
-1. Download `setup.exe` from the latest GitHub Actions build artifact.
-2. Run the installer.
-3. Select the OBS Studio installation directory if it is not detected automatically.
-4. Restart OBS Studio.
+Open the [GitHub Releases](https://github.com/Falti-cro/OBS-3D-Model-Source/releases) page and download the latest **3D-Model-Setup-vX.Y.Z.exe** installer. Run it, select the OBS Studio installation directory if it is not detected automatically, and restart OBS Studio.
 
-The installer places the plugin DLL and its shader in the corresponding OBS directories. The installer is x64-only and validates the selected OBS installation folder.
+The installer places the plugin DLL and shader in the corresponding OBS directories. It is x64-only and validates the selected OBS installation folder.
 
-## Build
+## Build and versioning
 
-GitHub Actions builds the Windows x64 plugin against OBS Studio 28.1.2 and packages it as `setup.exe` using Inno Setup. The workflow uploads the installer as its build artifact.
+GitHub Actions builds against OBS Studio 28.1.2 and uploads a versioned installer artifact. Tagged versions (vX.Y.Z) are also published as GitHub Releases with a permanent installer download. Development builds use 0.2.0-dev; official releases use an explicit semantic version independent of the Actions run number.
 
 ## License
 
