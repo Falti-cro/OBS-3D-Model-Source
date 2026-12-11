@@ -1697,7 +1697,7 @@ void remove_plugin_undo_redo_filter()
     undo_redo_event_filter = nullptr;
 }
 
-const char *source_name(void *) { return "3D Model Source (OBJ)"; }
+const char *source_name(void *) { return "3D Model"; }
 
 void autorotate_hotkey(void *opaque, obs_hotkey_id, obs_hotkey_t *, bool pressed)
 {
@@ -3510,7 +3510,7 @@ void source_defaults(obs_data_t *settings)
 
 bool obs_module_load(void)
 {
-    blog(LOG_INFO, "[3D Model Source] loaded version %s", PLUGIN_BUILD_VERSION);
+    blog(LOG_INFO, "[3D Model] loaded version %s", PLUGIN_BUILD_VERSION);
     install_plugin_undo_redo_filter();
     static obs_source_info info = {};
     info.id = "obs_3d_model_source";
