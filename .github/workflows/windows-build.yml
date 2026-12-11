@@ -1,4 +1,4 @@
-name: Windows x64 build (OBS 28)
+name: 3D Model - Windows x64 (OBS 28.1.2)
 
 on:
   push:
@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: obs28-${{ github.ref }}
+  group: obs28-3d-model-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: windows-2022
     env:
-      PLUGIN_BUILD_VERSION: 0.1.${{ github.run_number }}.${{ github.run_attempt }}
+      PLUGIN_BUILD_VERSION: 0.2.0
     timeout-minutes: 120
     steps:
       - name: Checkout plugin
@@ -27,7 +27,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: obs-sdk
-          key: obs28-source-28.1.2-windows-2022-v1
+          key: obs28-3d-model-source-28.1.2-windows-2022-v1
 
       - name: Checkout OBS Studio 28.1.2
         if: steps.obs-source-cache.outputs.cache-hit != 'true'
@@ -49,9 +49,9 @@ jobs:
             obs-sdk/build64
             obs-build-dependencies
             build-plugin
-          key: obs28-windows-2022-msvc-v1
+          key: obs28-3d-model-windows-2022-msvc-v1
           restore-keys: |
-            obs28-windows-2022-msvc-
+            obs28-3d-model-windows-2022-msvc-
 
       # The cache contains the complete build64 tree, including the installed
       # obs.lib/obs.dll. Rebuilding the immutable OBS 28.1.2 SDK on every plugin
@@ -104,13 +104,13 @@ jobs:
           if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
           & $iscc "/DMyAppVersion=${{ env.PLUGIN_BUILD_VERSION }}" installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-          $setupName = "OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe"
+          $setupName = "3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe"
           $setup = Join-Path $pwd ("installer-output/" + $setupName)
           if (!(Test-Path $setup)) { throw "Installer not found: $setup" }
 
       - name: Upload versioned installer
         uses: actions/upload-artifact@v6
         with:
-          name: OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}
+          name: 3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}
           path: installer-output/OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error
