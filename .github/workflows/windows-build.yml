@@ -127,9 +127,6 @@ jobs:
           name: 3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}
           path: installer-output/3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error
-) { $Matches[1] } else { '0.2.0-dev' }
-          "PLUGIN_BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
