@@ -3,8 +3,14 @@ name: 3D Model - Windows x64 (OBS 28.1.2)
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Optional release version (for example 1.0.0)'
+        required: false
+        type: string
 
 concurrency:
   group: obs28-3d-model-${{ github.ref }}
@@ -13,12 +19,25 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2022
-    env:
-      PLUGIN_BUILD_VERSION: 0.2.0
     timeout-minutes: 120
     steps:
       - name: Checkout plugin
         uses: actions/checkout@v5
+
+      - name: Determine build version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -match '^refs/tags/v(.+)$') {
+            $version = $Matches[1]
+          } elseif (![string]::IsNullOrWhiteSpace("${{ inputs.release_version }}")) {
+            $version = "${{ inputs.release_version }}".TrimStart('v')
+          } else {
+            $version = "0.2.1"
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid build version: $version"
+          }
+          "PLUGIN_BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       # Cache the complete OBS 28.1.2 source checkout, including its
       # pinned recursive submodules. The key is stable for this immutable tag.
@@ -93,6 +112,13 @@ jobs:
             Write-Host ($_.FullName.Substring($stage.Length + 1))
           }
 
+      - name: Create plugin ZIP
+        shell: pwsh
+        run: |
+          $zip = "OBS-3D-Model-Source-v${{ env.PLUGIN_BUILD_VERSION }}.zip"
+          Compress-Archive -Path (Join-Path $pwd "stage/*") -DestinationPath $zip -Force
+          if (!(Test-Path $zip)) { throw "ZIP package not found: $zip" }
+
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --yes --no-progress
@@ -107,6 +133,13 @@ jobs:
           $setupName = "3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe"
           $setup = Join-Path $pwd ("installer-output/" + $setupName)
           if (!(Test-Path $setup)) { throw "Installer not found: $setup" }
+
+      - name: Upload plugin ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: OBS-3D-Model-Source-v${{ env.PLUGIN_BUILD_VERSION }}
+          path: OBS-3D-Model-Source-v${{ env.PLUGIN_BUILD_VERSION }}.zip
+          if-no-files-found: error
 
       - name: Upload versioned installer
         uses: actions/upload-artifact@v6
