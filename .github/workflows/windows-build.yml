@@ -112,5 +112,5 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: 3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}
-          path: installer-output/OBS-3D-Model-Source-Setup-${{ env.PLUGIN_BUILD_VERSION }}.exe
+          path: installer-output/3D-Model-Setup-v${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error
