@@ -835,7 +835,7 @@ protected:
         // Log the actual OBSQTDisplay widget dimensions after every resize.
         if (event->type() == QEvent::Resize) {
             blog(LOG_INFO,
-                 "[3D Model Source] OBSQTDisplay resized: width=%d height=%d",
+                 "[3D Model] OBSQTDisplay resized: width=%d height=%d",
                  obsQtDisplay_->width(), obsQtDisplay_->height());
         }
 
@@ -871,7 +871,7 @@ protected:
             const double pitchDegreesPerDisplayPixel =
                 85.0 / (0.375 * displayHeight);
             blog(LOG_INFO,
-                 "[3D Model Source] Mouse DOWN: button=%d start=(%.1f, %.1f) "
+                 "[3D Model] Mouse DOWN: button=%d start=(%.1f, %.1f) "
                  "OBSQTDisplay=%dx%d yaw=%.6f deg/pixel pitch=%.6f deg/pixel",
                  static_cast<int>(mouse->button()),
                  localPosition.x(), localPosition.y(),
@@ -943,7 +943,7 @@ protected:
                 drag_yaw_ = yaw;
                 processed_widget_delta_ += widgetDelta;
                 blog(LOG_INFO,
-                     "[3D Model Source] Mouse MOVE: step=(%.1f, %.1f) "
+                     "[3D Model] Mouse MOVE: step=(%.1f, %.1f) "
                      "processed=(%.1f, %.1f) pitchBefore=%.3f pitchTarget=%.3f "
                      "yawDelta=%.3f yawBefore=%.3f yawTarget=%.3f",
                      widgetDelta.x(), widgetDelta.y(),
@@ -975,7 +975,7 @@ protected:
                     -processed_widget_delta_.x() *
                     (180.0 / (0.45 * std::max(1, obsQtDisplay_->width())));
                 blog(LOG_INFO,
-                     "[3D Model Source] Mouse UP: button=%d end=(%.1f, %.1f) "
+                     "[3D Model] Mouse UP: button=%d end=(%.1f, %.1f) "
                      "totalDelta=(%.1f, %.1f) processedDelta=(%.1f, %.1f) "
                      "startYaw=%.3f finalYaw=%.3f expectedFromMoves=%.3f",
                      static_cast<int>(mouse->button()),
@@ -2364,7 +2364,7 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
         return false;
 
     if (data->mesh.vertices.empty() || data->render_materials.empty()) {
-        show_message_async(QStringLiteral("3D Model Source"),
+        show_message_async(QStringLiteral("3D Model"),
             QStringLiteral("No OBJ model is currently loaded.\n\nSelect a valid Model File (OBJ) before using Reload Model."),
             QMessageBox::Warning);
         return false;
@@ -2377,7 +2377,7 @@ bool reload_obj_clicked(obs_properties_t *, obs_property_t *, void *priv)
         const QString message = QStringLiteral("The OBJ model could not be reloaded.\n\nFile: %1\n\nReason: %2")
             .arg(QString::fromStdString(data->path),
                  QString::fromStdString(data->error.empty() ? "Unknown OBJ loading error." : data->error));
-        show_message_async(QStringLiteral("3D Model Source – OBJ Load Error"), message,
+        show_message_async(QStringLiteral("3D Model – OBJ Load Error"), message,
                             QMessageBox::Critical);
     }
     return false;
@@ -2433,18 +2433,18 @@ bool save_snapshot_png_clicked(obs_properties_t *, obs_property_t *, void *priv)
     obs_leave_graphics();
 
     if (image.isNull()) {
-        show_message_async(QStringLiteral("3D Model Source"),
+        show_message_async(QStringLiteral("3D Model"),
             QStringLiteral("The current model snapshot could not be read from the GPU."),
             QMessageBox::Warning);
         return false;
     }
     if (!image.save(path, "PNG")) {
-        show_message_async(QStringLiteral("3D Model Source"),
+        show_message_async(QStringLiteral("3D Model"),
             QStringLiteral("The PNG file could not be saved to:\n%1").arg(path),
             QMessageBox::Critical);
         return false;
     }
-    show_message_async(QStringLiteral("3D Model Source"),
+    show_message_async(QStringLiteral("3D Model"),
         QStringLiteral("Snapshot saved:\n%1").arg(path),
         QMessageBox::Information);
     return false;
@@ -2579,7 +2579,7 @@ void *source_create(obs_data_t *settings, obs_source_t *source)
     write_quaternion_settings(settings, data->orientation);
 
     const char *hotkey_names[] = {"obs_3d_model_source.autorotate_x", "obs_3d_model_source.autorotate_y", "obs_3d_model_source.autorotate_z"};
-    const char *hotkey_descriptions[] = {"Toggle 3D Model Source Autorotate X", "Toggle 3D Model Source Autorotate Y", "Toggle 3D Model Source Autorotate Z"};
+    const char *hotkey_descriptions[] = {"Toggle 3D Model Autorotate X", "Toggle 3D Model Autorotate Y", "Toggle 3D Model Autorotate Z"};
     for (int i = 0; i < 3; ++i) {
         data->hotkey_contexts[i] = {data, i};
         data->autorotate_hotkeys[i] = obs_hotkey_register_source(source, hotkey_names[i], hotkey_descriptions[i], autorotate_hotkey, &data->hotkey_contexts[i]);
@@ -2786,7 +2786,7 @@ void source_update(void *opaque, obs_data_t *settings)
         if (!is_supported_environment_image(requested_environment_path, validation_error)) {
             const QString message = QStringLiteral("The Environment Map was not changed.\n\nFile: %1\n\n%2")
                 .arg(QString::fromStdString(requested_environment_path), validation_error);
-            show_message_async(QStringLiteral("3D Model Source – Invalid Environment Map"), message,
+            show_message_async(QStringLiteral("3D Model – Invalid Environment Map"), message,
                                 QMessageBox::Warning);
             obs_data_set_string(settings, "environment_path", data->environment_path.c_str());
         }
@@ -2934,7 +2934,7 @@ void source_update(void *opaque, obs_data_t *settings)
         }
     }
     if (transform_changed) {
-        //      "[3D Model Source] Active transform: position=(%.4f, %.4f, %.4f) px, rotation=(%.4f, %.4f, %.4f) deg, scale=(%.4f, %.4f, %.4f).",
+        //      "[3D Model] Active transform: position=(%.4f, %.4f, %.4f) px, rotation=(%.4f, %.4f, %.4f) deg, scale=(%.4f, %.4f, %.4f).",
         //      data->position[0], data->position[1], data->position[2],
         //      data->rotation[0], data->rotation[1], data->rotation[2],
         //      data->scale[0], data->scale[1], data->scale[2]);
@@ -2953,7 +2953,7 @@ void source_update(void *opaque, obs_data_t *settings)
             const QString message = QStringLiteral("The selected OBJ model could not be loaded.\n\nFile: %1\n\nReason: %2")
                 .arg(QString::fromStdString(data->path),
                      QString::fromStdString(data->error.empty() ? "Unknown OBJ loading error." : data->error));
-            show_message_async(QStringLiteral("3D Model Source – OBJ Load Error"), message,
+            show_message_async(QStringLiteral("3D Model – OBJ Load Error"), message,
                                 QMessageBox::Critical);
         }
     }
